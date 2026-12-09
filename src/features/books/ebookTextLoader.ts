@@ -56,27 +56,38 @@ export function getCharsPerPageForFontSize(fontSize: number): number {
   return 720;
 }
 
+export interface EbookSection {
+  text: string;
+  startOffset: number;
+  endOffset: number;
+}
+
 /**
- * Splits book text into pages along paragraph or word boundaries without breaking words.
+ * Splits continuous book text into readable sections with character offsets,
+ * preserving paragraph and word boundaries.
  */
-export function paginateEbookText(
+export function splitEbookIntoSections(
   text: string,
-  charsPerPage: number = 1350
-): string[] {
+  charsPerSection: number = 1350
+): EbookSection[] {
   const cleaned = text.trim();
   if (!cleaned) {
     return [];
   }
 
-  const targetSize = Math.max(300, charsPerPage);
-  const pages: string[] = [];
+  const targetSize = Math.max(300, charsPerSection);
+  const sections: EbookSection[] = [];
   let cursor = 0;
 
   while (cursor < cleaned.length) {
     if (cursor + targetSize >= cleaned.length) {
       const tail = cleaned.slice(cursor).trim();
       if (tail) {
-        pages.push(tail);
+        sections.push({
+          text: tail,
+          startOffset: cursor,
+          endOffset: cleaned.length,
+        });
       }
       break;
     }
@@ -104,7 +115,11 @@ export function paginateEbookText(
 
     const chunk = cleaned.slice(cursor, splitAt).trim();
     if (chunk) {
-      pages.push(chunk);
+      sections.push({
+        text: chunk,
+        startOffset: cursor,
+        endOffset: splitAt,
+      });
     }
     cursor = splitAt;
     while (cursor < cleaned.length && /\s/.test(cleaned[cursor])) {
@@ -112,7 +127,74 @@ export function paginateEbookText(
     }
   }
 
-  return pages;
+  return sections;
+}
+
+/**
+ * Splits book text into pages along paragraph or word boundaries without breaking words.
+ */
+export function paginateEbookText(
+  text: string,
+  charsPerPage: number = 1350
+): string[] {
+  return splitEbookIntoSections(text, charsPerPage).map((s) => s.text);
+}
+
+/**
+ * Maps a saved character offset back to the section containing that text position.
+ */
+export function getSectionIndexForCharOffset(
+  sections: EbookSection[],
+  charOffset: number
+): number {
+  if (sections.length === 0 || charOffset <= 0) {
+    return 0;
+  }
+
+  const found = sections.findIndex(
+    (s) => charOffset >= s.startOffset && charOffset < s.endOffset
+  );
+  if (found !== -1) {
+    return found;
+  }
+
+  return charOffset >= sections[sections.length - 1].startOffset
+    ? sections.length - 1
+    : 0;
+}
+
+const CHAPTER_HEADING_REGEX =
+  /^(?:CHAPTER|Chapter|BOOK|Book|PART|Part|ACT|Act|LETTER|Letter|PROLOGUE|Prologue|EPILOGUE|Epilogue|PREFACE|Preface|INTRODUCTION|Introduction)(?:\s+[IVXLCDM\d]+)?(?:[^\n]{0,40})$/gm;
+
+/**
+ * Detects the active chapter or section heading at or before a character offset.
+ */
+export function extractChapterLabelAtOffset(
+  fullText: string,
+  charOffset: number
+): string {
+  if (!fullText) {
+    return 'Opening';
+  }
+  const sliceEnd = Math.min(fullText.length, Math.max(0, charOffset) + 180);
+  const slice = fullText.slice(0, sliceEnd);
+
+  let lastHeading = '';
+  CHAPTER_HEADING_REGEX.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = CHAPTER_HEADING_REGEX.exec(slice)) !== null) {
+    const candidate = match[0].replace(/\s+/g, ' ').trim();
+    if (candidate.length >= 3 && candidate.length <= 48) {
+      lastHeading = candidate;
+    }
+  }
+
+  if (!lastHeading) {
+    return 'Opening';
+  }
+  return lastHeading.length > 36
+    ? `${lastHeading.slice(0, 35).trimEnd()}…`
+    : lastHeading;
 }
 
 async function fetchWithTimeout(

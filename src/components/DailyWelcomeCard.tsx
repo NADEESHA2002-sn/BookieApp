@@ -15,13 +15,7 @@ import {
   getLocalDateKey,
   getTimeBasedGreeting,
 } from '../features/characters/dailyCharacter';
-import {
-  COLORS,
-  RADIUS,
-  SHADOWS,
-  SPACING,
-  TYPOGRAPHY,
-} from '../theme/theme';
+import { useAppTheme } from '../hooks/useAppTheme';
 import AnimatedCharacter from './characters/AnimatedCharacter';
 import { useCompanionAnimation } from './characters/useCompanionAnimation';
 import SpeechBubble from './SpeechBubble';
@@ -36,6 +30,7 @@ interface DailyWelcomeCardProps {
  * friendly storybook speech bubble.
  */
 export default function DailyWelcomeCard({ firstName }: DailyWelcomeCardProps) {
+  const { colors, radius, shadows, spacing, typography } = useAppTheme();
   const isFocused = useIsFocused();
   const [now, setNow] = useState<Date>(() => new Date());
 
@@ -58,7 +53,6 @@ export default function DailyWelcomeCard({ firstName }: DailyWelcomeCardProps) {
       }
     );
 
-    // Refresh automatically shortly after local midnight
     const current = new Date();
     const nextMidnight = new Date(
       current.getFullYear(),
@@ -81,24 +75,87 @@ export default function DailyWelcomeCard({ firstName }: DailyWelcomeCardProps) {
   }, [dateKey]);
 
   return (
-    <View style={styles.card}>
-      <View style={styles.headerRow}>
-        <View style={styles.greetingPill}>
-          <Text style={styles.greetingPillText}>DAILY COMPANION</Text>
+    <View
+      style={[
+        styles.card,
+        {
+          backgroundColor: colors.surfaceElevated,
+          marginHorizontal: spacing.lg,
+          marginBottom: spacing.lg,
+          padding: spacing.md + 2,
+          borderRadius: radius.xl,
+          borderColor: colors.border,
+          ...shadows.md,
+        },
+      ]}
+    >
+      <View style={[styles.headerRow, { marginBottom: spacing.xs }]}>
+        <View
+          style={[
+            styles.greetingPill,
+            {
+              backgroundColor: colors.surface,
+              paddingHorizontal: spacing.sm,
+              paddingVertical: spacing.xxs,
+              borderRadius: radius.pill,
+              borderColor: colors.border,
+            },
+          ]}
+        >
+          <Text
+            style={[styles.greetingPillText, { color: colors.forestGreen }]}
+          >
+            DAILY COMPANION
+          </Text>
         </View>
-        <Text style={styles.companionTag}>{character.name}</Text>
+        <Text
+          style={[
+            typography.caption,
+            { fontWeight: '600', color: colors.forestGreen },
+          ]}
+        >
+          {character.name}
+        </Text>
       </View>
 
-      <Text style={styles.greetingText}>{greeting}</Text>
+      <Text
+        style={[
+          typography.h2,
+          {
+            color: colors.heading,
+            alignSelf: 'flex-start',
+            marginBottom: spacing.sm,
+          },
+        ]}
+      >
+        {greeting}
+      </Text>
 
       <Pressable
-        style={styles.stageFrame}
+        style={[
+          styles.stageFrame,
+          {
+            backgroundColor: colors.background,
+            borderColor: colors.accent,
+            ...shadows.sm,
+          },
+        ]}
         onPress={companionAnim.triggerGreeting}
         accessibilityRole="button"
         accessibilityLabel={`${character.name}, ${character.title}. Tap to greet again.`}
       >
-        <View style={styles.sageBackdrop} />
-        <View style={styles.goldGlowBackdrop} />
+        <View
+          style={[
+            styles.sageBackdrop,
+            { backgroundColor: colors.surfaceElevated },
+          ]}
+        />
+        <View
+          style={[
+            styles.goldGlowBackdrop,
+            { backgroundColor: colors.accentSoft },
+          ]}
+        />
         <AnimatedCharacter characterId={character.id} anim={companionAnim} />
       </Pressable>
 
@@ -113,66 +170,37 @@ export default function DailyWelcomeCard({ firstName }: DailyWelcomeCardProps) {
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: COLORS.lightSage,
-    marginHorizontal: SPACING.lg,
-    marginBottom: SPACING.lg,
-    padding: SPACING.md + 2,
-    borderRadius: RADIUS.xl,
     borderWidth: 1,
-    borderColor: COLORS.border,
     alignItems: 'center',
-    ...SHADOWS.md,
   },
   headerRow: {
     width: '100%',
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: SPACING.xs,
   },
   greetingPill: {
-    backgroundColor: COLORS.white,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xxs,
-    borderRadius: RADIUS.pill,
     borderWidth: 1,
-    borderColor: COLORS.border,
   },
   greetingPillText: {
     fontSize: 10.5,
     fontWeight: '700',
     letterSpacing: 0.9,
-    color: COLORS.forestGreen,
-  },
-  companionTag: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: '600',
-    color: COLORS.forestGreen,
-  },
-  greetingText: {
-    ...TYPOGRAPHY.h2,
-    color: COLORS.deepGreen,
-    alignSelf: 'flex-start',
-    marginBottom: SPACING.sm,
   },
   stageFrame: {
     width: 204,
     height: 204,
     borderRadius: 102,
-    backgroundColor: COLORS.creamBackground,
     borderWidth: 2,
-    borderColor: COLORS.softGold,
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
-    ...SHADOWS.sm,
   },
   sageBackdrop: {
     position: 'absolute',
     width: 176,
     height: 176,
     borderRadius: 88,
-    backgroundColor: COLORS.lightSage,
     opacity: 0.65,
   },
   goldGlowBackdrop: {
@@ -180,6 +208,5 @@ const styles = StyleSheet.create({
     width: 120,
     height: 120,
     borderRadius: 60,
-    backgroundColor: COLORS.accentSoft,
   },
 });

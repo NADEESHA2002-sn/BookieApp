@@ -49,6 +49,25 @@ const journalSlice = createSlice({
       entry.notes.unshift(note);
     },
 
+    updateBookNote: (
+      state,
+      action: PayloadAction<{ bookId: string; noteId: string; text: string }>
+    ) => {
+      const trimmed = action.payload.text.trim();
+      if (!trimmed) {
+        return;
+      }
+      const entry = state.entries[action.payload.bookId];
+      if (!entry) {
+        return;
+      }
+      const target = entry.notes.find((n) => n.id === action.payload.noteId);
+      if (target) {
+        target.text = trimmed;
+        target.updatedAt = new Date().toISOString();
+      }
+    },
+
     deleteBookNote: (
       state,
       action: PayloadAction<{ bookId: string; noteId: string }>
@@ -73,6 +92,21 @@ const journalSlice = createSlice({
       entry.photos.unshift(photo);
     },
 
+    replaceBookPhoto: (
+      state,
+      action: PayloadAction<{ bookId: string; photoId: string; uri: string }>
+    ) => {
+      const entry = state.entries[action.payload.bookId];
+      if (!entry) {
+        return;
+      }
+      const target = entry.photos.find((p) => p.id === action.payload.photoId);
+      if (target) {
+        target.uri = action.payload.uri;
+        target.createdAt = new Date().toISOString();
+      }
+    },
+
     removeBookPhoto: (
       state,
       action: PayloadAction<{ bookId: string; photoId: string }>
@@ -85,15 +119,22 @@ const journalSlice = createSlice({
         (p) => p.id !== action.payload.photoId
       );
     },
+
+    clearBookJournal: (state, action: PayloadAction<{ bookId: string }>) => {
+      delete state.entries[action.payload.bookId];
+    },
   },
 });
 
 export const {
   setJournalEntries,
   addBookNote,
+  updateBookNote,
   deleteBookNote,
   addBookPhoto,
+  replaceBookPhoto,
   removeBookPhoto,
+  clearBookJournal,
 } = journalSlice.actions;
 
 export default journalSlice.reducer;

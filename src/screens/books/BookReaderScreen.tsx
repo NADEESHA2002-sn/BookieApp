@@ -13,18 +13,21 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 
 import {
   EbookLoadError,
+  extractChapterLabelAtOffset,
   fetchBookFullText,
   getCharsPerPageForFontSize,
-  paginateEbookText,
+  getSectionIndexForCharOffset,
+  splitEbookIntoSections,
 } from '../../features/books/ebookTextLoader';
-import { RootStackParamList } from '../../navigation/navigationTypes';
+import { normalizeWorkKey } from '../../features/books/readingAvailability';
 import {
-  COLORS,
-  RADIUS,
-  SHADOWS,
-  SPACING,
-  TYPOGRAPHY,
-} from '../../theme/theme';
+  removeReadingBookmark,
+  saveLastReadingPosition,
+  saveReadingBookmark,
+} from '../../features/reading/readingProgressSlice';
+import { useAppDispatch, useAppSelector } from '../../hooks/reduxHooks';
+import { useAppTheme } from '../../hooks/useAppTheme';
+import { RootStackParamList } from '../../navigation/navigationTypes';
 
 const MIN_FONT_SIZE = 14;
 const MAX_FONT_SIZE = 24;
@@ -39,9 +42,19 @@ const READER_SERIF_FONT = Platform.select({
 type Props = NativeStackScreenProps<RootStackParamList, 'BookReader'>;
 
 export default function BookReaderScreen({ route, navigation }: Props) {
-  const { title, author, gutenbergId, iaIdentifier } = route.params;
+  const { bookId, title, author, gutenbergId, iaIdentifier, initialCharOffset } =
+    route.params;
+  const workKey = normalizeWorkKey(bookId);
 
-  const scrollRef = useRef<ScrollView>(null);
+  const dispatch = useAppDispatch();
+  const { colors, radius, shadows, spacing, typography } = useAppTheme();
+
+  const savedProgress = useAppSelector(
+    (state) => state.readingProgress.byBookId[workKey]
+  );
+
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const initialRestoreAppliedRef = useRef(false);
 
   const [fullText, setFullText] = useState<string>('');
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -51,7 +64,7 @@ export default function BookReaderScreen({ route, navigation }: Props) {
   const [errorMessage, setErrorMessage] = useState<string>('');
 
   const [fontSize, setFontSize] = useState<number>(DEFAULT_FONT_SIZE);
-  const [currentPageIndex, setCurrentPageIndex] = useState<number>(0);
+  const [currentSectionIndex, setCurrentSectionIndex] = useState<number>(0);
   const [retryCount, setRetryCount] = useState<number>(0);
 
   const loadBook = useCallback(
@@ -59,6 +72,7 @@ export default function BookReaderScreen({ route, navigation }: Props) {
       setIsLoading(true);
       setErrorCode(null);
       setErrorMessage('');
+      initialRestoreAppliedRef.current = false;
 
       try {
         const text = await fetchBookFullText({
@@ -77,7 +91,6 @@ export default function BookReaderScreen({ route, navigation }: Props) {
           setFullText('');
         } else {
           setFullText(text);
-          setCurrentPageIndex(0);
         }
       } catch (err) {
         if (signal.aborted) {
@@ -111,28 +124,89 @@ export default function BookReaderScreen({ route, navigation }: Props) {
     };
   }, [loadBook, retryCount]);
 
-  const charsPerPage = useMemo(
+  const charsPerSection = useMemo(
     () => getCharsPerPageForFontSize(fontSize),
     [fontSize]
   );
 
-  const pages = useMemo(
-    () => paginateEbookText(fullText, charsPerPage),
-    [charsPerPage, fullText]
+  const sections = useMemo(
+    () => splitEbookIntoSections(fullText, charsPerSection),
+    [charsPerSection, fullText]
   );
 
-  const totalPages = pages.length;
-  const safePageIndex =
-    totalPages > 0 ? Math.min(currentPageIndex, totalPages - 1) : 0;
-  const currentPageText = pages[safePageIndex] ?? '';
-  const progressPercent =
-    totalPages > 0 ? Math.round(((safePageIndex + 1) / totalPages) * 100) : 0;
-
-  const handleGoToPage = (nextIndex: number) => {
-    if (nextIndex < 0 || nextIndex >= totalPages) {
+  // Restore saved character offset (or explicit initialCharOffset) once text loads
+  useEffect(() => {
+    if (sections.length === 0 || initialRestoreAppliedRef.current) {
       return;
     }
-    setCurrentPageIndex(nextIndex);
+    const targetOffset =
+      initialCharOffset !== undefined
+        ? initialCharOffset
+        : savedProgress?.lastCharOffset ?? 0;
+    const restoredIndex = getSectionIndexForCharOffset(sections, targetOffset);
+    setCurrentSectionIndex(restoredIndex);
+    initialRestoreAppliedRef.current = true;
+  }, [initialCharOffset, savedProgress?.lastCharOffset, sections]);
+
+  const totalSections = sections.length;
+  const safeSectionIndex =
+    totalSections > 0 ? Math.min(currentSectionIndex, totalSections - 1) : 0;
+  const currentSection = sections[safeSectionIndex];
+  const currentText = currentSection?.text ?? '';
+  const currentCharOffset = currentSection?.startOffset ?? 0;
+
+  const progressPercent =
+    totalSections > 0
+      ? Math.round(((safeSectionIndex + 1) / totalSections) * 100)
+      : 0;
+
+  const activeChapterLabel = useMemo(
+    () => extractChapterLabelAtOffset(fullText, currentCharOffset),
+    [currentCharOffset, fullText]
+  );
+
+  // Persist last-read chapter and text position automatically
+  useEffect(() => {
+    if (!fullText || totalSections === 0 || !initialRestoreAppliedRef.current) {
+      return;
+    }
+
+    dispatch(
+      saveLastReadingPosition({
+        bookId: workKey,
+        title,
+        charOffset: currentCharOffset,
+        progressPercent,
+        chapterLabel: activeChapterLabel,
+      })
+    );
+  }, [
+    activeChapterLabel,
+    currentCharOffset,
+    dispatch,
+    fullText,
+    progressPercent,
+    title,
+    totalSections,
+    workKey,
+  ]);
+
+  const bookmark = savedProgress?.bookmark ?? null;
+  const bookmarkSectionIndex = useMemo(
+    () =>
+      bookmark
+        ? getSectionIndexForCharOffset(sections, bookmark.charOffset)
+        : -1,
+    [bookmark, sections]
+  );
+  const isBookmarkAtCurrentPosition =
+    bookmark !== null && bookmarkSectionIndex === safeSectionIndex;
+
+  const handleGoToSection = (nextIndex: number) => {
+    if (nextIndex < 0 || nextIndex >= totalSections) {
+      return;
+    }
+    setCurrentSectionIndex(nextIndex);
     scrollRef.current?.scrollTo({ y: 0, animated: false });
   };
 
@@ -141,24 +215,47 @@ export default function BookReaderScreen({ route, navigation }: Props) {
       MAX_FONT_SIZE,
       Math.max(MIN_FONT_SIZE, fontSize + delta)
     );
-    if (nextSize === fontSize || totalPages === 0) {
+    if (nextSize === fontSize || totalSections === 0) {
       return;
     }
 
-    // Preserve approximate reading progress when re-paginating for new font size
-    const ratio = safePageIndex / Math.max(1, totalPages);
-    const nextPages = paginateEbookText(
+    const nextSections = splitEbookIntoSections(
       fullText,
       getCharsPerPageForFontSize(nextSize)
     );
-    const mappedIndex = Math.min(
-      Math.max(0, Math.round(ratio * nextPages.length)),
-      Math.max(0, nextPages.length - 1)
+    const mappedIndex = getSectionIndexForCharOffset(
+      nextSections,
+      currentCharOffset
     );
 
     setFontSize(nextSize);
-    setCurrentPageIndex(mappedIndex);
+    setCurrentSectionIndex(mappedIndex);
     scrollRef.current?.scrollTo({ y: 0, animated: false });
+  };
+
+  const handleSaveOrUpdateBookmark = () => {
+    if (!fullText || totalSections === 0) {
+      return;
+    }
+    dispatch(
+      saveReadingBookmark({
+        bookId: workKey,
+        title,
+        charOffset: currentCharOffset,
+        progressPercent,
+        chapterLabel: activeChapterLabel,
+      })
+    );
+  };
+
+  const handleRemoveBookmark = () => {
+    dispatch(removeReadingBookmark({ bookId: workKey }));
+  };
+
+  const handleJumpToBookmark = () => {
+    if (bookmarkSectionIndex >= 0) {
+      handleGoToSection(bookmarkSectionIndex);
+    }
   };
 
   const handleChooseAnotherBook = () => {
@@ -166,22 +263,46 @@ export default function BookReaderScreen({ route, navigation }: Props) {
   };
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
       {/* Reader Header */}
-      <View style={styles.header}>
+      <View
+        style={[
+          styles.header,
+          {
+            borderBottomColor: colors.border,
+            paddingHorizontal: spacing.md,
+          },
+        ]}
+      >
         <TouchableOpacity
-          style={styles.headerBtn}
+          style={[
+            styles.headerBtn,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.border,
+              borderRadius: radius.pill,
+            },
+          ]}
           onPress={() => navigation.goBack()}
           accessibilityLabel="Back"
         >
-          <Feather name="arrow-left" size={20} color={COLORS.deepGreen} />
+          <Feather name="arrow-left" size={20} color={colors.heading} />
         </TouchableOpacity>
 
         <View style={styles.headerCenter}>
-          <Text style={styles.bookTitle} numberOfLines={1}>
+          <Text
+            style={[typography.h3, { fontSize: 15, color: colors.heading }]}
+            numberOfLines={1}
+          >
             {title}
           </Text>
-          <Text style={styles.bookAuthor} numberOfLines={1}>
+          <Text
+            style={[
+              typography.caption,
+              { color: colors.secondaryText, marginTop: 1 },
+            ]}
+            numberOfLines={1}
+          >
             {author}
           </Text>
         </View>
@@ -191,79 +312,242 @@ export default function BookReaderScreen({ route, navigation }: Props) {
           <TouchableOpacity
             style={[
               styles.fontBtn,
+              {
+                backgroundColor: colors.surfaceElevated,
+                borderColor: colors.border,
+                borderRadius: radius.sm,
+              },
               fontSize <= MIN_FONT_SIZE && styles.btnDisabled,
             ]}
             onPress={() => handleChangeFontSize(-1)}
             disabled={fontSize <= MIN_FONT_SIZE}
             accessibilityLabel="Decrease font size"
           >
-            <Text style={styles.fontBtnLabel}>A-</Text>
+            <Text style={[styles.fontBtnLabel, { color: colors.heading }]}>
+              A-
+            </Text>
           </TouchableOpacity>
 
           <TouchableOpacity
             style={[
               styles.fontBtn,
+              {
+                backgroundColor: colors.surfaceElevated,
+                borderColor: colors.border,
+                borderRadius: radius.sm,
+              },
               fontSize >= MAX_FONT_SIZE && styles.btnDisabled,
             ]}
             onPress={() => handleChangeFontSize(1)}
             disabled={fontSize >= MAX_FONT_SIZE}
             accessibilityLabel="Increase font size"
           >
-            <Text style={styles.fontBtnLabel}>A+</Text>
+            <Text style={[styles.fontBtnLabel, { color: colors.heading }]}>
+              A+
+            </Text>
           </TouchableOpacity>
         </View>
       </View>
 
-      {/* Progress Bar */}
-      {!isLoading && !errorCode && totalPages > 0 && (
-        <View style={styles.progressBarSection}>
-          <View style={styles.progressTrack}>
+      {/* Progress & Bookmark Bar */}
+      {!isLoading && !errorCode && totalSections > 0 && (
+        <View
+          style={[
+            styles.progressBarSection,
+            {
+              paddingHorizontal: spacing.lg,
+              backgroundColor: colors.background,
+              borderBottomColor: colors.border,
+            },
+          ]}
+        >
+          <View
+            style={[
+              styles.progressTrack,
+              { backgroundColor: colors.surfaceElevated },
+            ]}
+          >
             <View
               style={[
                 styles.progressFill,
-                { width: `${progressPercent}%` },
+                {
+                  width: `${progressPercent}%`,
+                  backgroundColor: colors.forestGreen,
+                },
               ]}
             />
           </View>
+
           <View style={styles.progressMetaRow}>
-            <Text style={styles.progressText}>
-              Page {safePageIndex + 1} of {totalPages}
+            <Text
+              style={[styles.progressText, { color: colors.secondaryText }]}
+              numberOfLines={1}
+            >
+              {activeChapterLabel} · Section {safeSectionIndex + 1} of{' '}
+              {totalSections}
             </Text>
-            <Text style={styles.progressPercent}>{progressPercent}% read</Text>
+            <Text
+              style={[styles.progressPercent, { color: colors.forestGreen }]}
+            >
+              {progressPercent}% read
+            </Text>
+          </View>
+
+          {/* Bookmark controls */}
+          <View style={styles.bookmarkRow}>
+            <TouchableOpacity
+              style={[
+                styles.bookmarkActionBtn,
+                {
+                  backgroundColor: isBookmarkAtCurrentPosition
+                    ? colors.forestGreen
+                    : colors.surfaceElevated,
+                  borderColor: isBookmarkAtCurrentPosition
+                    ? colors.forestGreen
+                    : colors.border,
+                  borderRadius: radius.pill,
+                },
+              ]}
+              onPress={handleSaveOrUpdateBookmark}
+              activeOpacity={0.85}
+            >
+              <Feather
+                name="bookmark"
+                size={13}
+                color={
+                  isBookmarkAtCurrentPosition
+                    ? colors.onPrimary
+                    : colors.forestGreen
+                }
+              />
+              <Text
+                style={[
+                  styles.bookmarkActionText,
+                  {
+                    color: isBookmarkAtCurrentPosition
+                      ? colors.onPrimary
+                      : colors.forestGreen,
+                  },
+                ]}
+              >
+                {bookmark === null
+                  ? 'Save Bookmark'
+                  : isBookmarkAtCurrentPosition
+                  ? 'Bookmarked Here'
+                  : 'Update Bookmark'}
+              </Text>
+            </TouchableOpacity>
+
+            {bookmark !== null && !isBookmarkAtCurrentPosition && (
+              <TouchableOpacity
+                style={[
+                  styles.bookmarkSecondaryBtn,
+                  {
+                    backgroundColor: colors.accentSoft,
+                    borderColor: colors.accent,
+                    borderRadius: radius.pill,
+                  },
+                ]}
+                onPress={handleJumpToBookmark}
+              >
+                <Text
+                  style={[styles.bookmarkActionText, { color: colors.heading }]}
+                >
+                  Jump ({bookmark.progressPercent}%)
+                </Text>
+              </TouchableOpacity>
+            )}
+
+            {bookmark !== null && (
+              <TouchableOpacity
+                style={[
+                  styles.removeBookmarkBtn,
+                  {
+                    backgroundColor: colors.dangerLight,
+                    borderRadius: radius.pill,
+                  },
+                ]}
+                onPress={handleRemoveBookmark}
+                accessibilityLabel="Remove bookmark"
+              >
+                <Feather name="trash-2" size={13} color={colors.danger} />
+              </TouchableOpacity>
+            )}
           </View>
         </View>
       )}
 
       {/* Main Content */}
       {isLoading ? (
-        <View style={styles.stateContainer}>
-          <View style={styles.stateCard}>
-            <ActivityIndicator size="large" color={COLORS.forestGreen} />
-            <Text style={styles.stateTitle}>Opening your book...</Text>
-            <Text style={styles.stateText}>
-              Preparing readable pages in Bookie&apos;s e-book reader.
+        <View
+          style={[styles.stateContainer, { paddingHorizontal: spacing.lg }]}
+        >
+          <View
+            style={[
+              styles.stateCard,
+              {
+                backgroundColor: colors.surface,
+                borderRadius: radius.xl,
+                padding: spacing.xl,
+                borderColor: colors.border,
+                ...shadows.md,
+              },
+            ]}
+          >
+            <ActivityIndicator size="large" color={colors.forestGreen} />
+            <Text style={[styles.stateTitle, { color: colors.heading }]}>
+              Opening your book...
+            </Text>
+            <Text style={[styles.stateText, { color: colors.secondaryText }]}>
+              Preparing readable text in Bookie&apos;s e-book reader.
             </Text>
           </View>
         </View>
       ) : errorCode === 'unavailable' ? (
-        <View style={styles.stateContainer}>
-          <View style={styles.stateCard}>
-            <View style={styles.stateIconBadge}>
-              <Feather name="book" size={26} color={COLORS.forestGreen} />
+        <View
+          style={[styles.stateContainer, { paddingHorizontal: spacing.lg }]}
+        >
+          <View
+            style={[
+              styles.stateCard,
+              {
+                backgroundColor: colors.surface,
+                borderRadius: radius.xl,
+                padding: spacing.xl,
+                borderColor: colors.border,
+                ...shadows.md,
+              },
+            ]}
+          >
+            <View
+              style={[
+                styles.stateIconBadge,
+                { backgroundColor: colors.surfaceElevated },
+              ]}
+            >
+              <Feather name="book" size={26} color={colors.forestGreen} />
             </View>
-            <Text style={styles.stateTitle}>
+            <Text style={[styles.stateTitle, { color: colors.heading }]}>
               Full text is not available for this book
             </Text>
-            <Text style={styles.stateText}>
+            <Text style={[styles.stateText, { color: colors.secondaryText }]}>
               This title does not have a legally accessible plain-text edition
               available to read inside Bookie.
             </Text>
             <TouchableOpacity
-              style={styles.primaryActionBtn}
+              style={[
+                styles.primaryActionBtn,
+                {
+                  backgroundColor: colors.forestGreen,
+                  borderRadius: radius.pill,
+                },
+              ]}
               onPress={handleChooseAnotherBook}
             >
-              <Feather name="book-open" size={16} color={COLORS.white} />
-              <Text style={styles.primaryActionText}>
+              <Feather name="book-open" size={16} color={colors.onPrimary} />
+              <Text
+                style={[styles.primaryActionText, { color: colors.onPrimary }]}
+              >
                 Browse Readable Books
               </Text>
             </TouchableOpacity>
@@ -271,30 +555,74 @@ export default function BookReaderScreen({ route, navigation }: Props) {
               style={styles.secondaryActionBtn}
               onPress={() => navigation.goBack()}
             >
-              <Text style={styles.secondaryActionText}>Go Back</Text>
+              <Text
+                style={[
+                  styles.secondaryActionText,
+                  { color: colors.forestGreen },
+                ]}
+              >
+                Go Back
+              </Text>
             </TouchableOpacity>
           </View>
         </View>
       ) : errorCode ? (
-        <View style={styles.stateContainer}>
-          <View style={styles.stateCard}>
-            <View style={styles.stateIconBadge}>
-              <Feather name="wifi-off" size={26} color={COLORS.danger} />
+        <View
+          style={[styles.stateContainer, { paddingHorizontal: spacing.lg }]}
+        >
+          <View
+            style={[
+              styles.stateCard,
+              {
+                backgroundColor: colors.surface,
+                borderRadius: radius.xl,
+                padding: spacing.xl,
+                borderColor: colors.border,
+                ...shadows.md,
+              },
+            ]}
+          >
+            <View
+              style={[
+                styles.stateIconBadge,
+                { backgroundColor: colors.dangerLight },
+              ]}
+            >
+              <Feather name="wifi-off" size={26} color={colors.danger} />
             </View>
-            <Text style={styles.stateTitle}>Could not load book text</Text>
-            <Text style={styles.stateText}>{errorMessage}</Text>
+            <Text style={[styles.stateTitle, { color: colors.heading }]}>
+              Could not load book text
+            </Text>
+            <Text style={[styles.stateText, { color: colors.secondaryText }]}>
+              {errorMessage}
+            </Text>
             <TouchableOpacity
-              style={styles.primaryActionBtn}
+              style={[
+                styles.primaryActionBtn,
+                {
+                  backgroundColor: colors.forestGreen,
+                  borderRadius: radius.pill,
+                },
+              ]}
               onPress={() => setRetryCount((prev) => prev + 1)}
             >
-              <Feather name="refresh-cw" size={15} color={COLORS.white} />
-              <Text style={styles.primaryActionText}>Try Again</Text>
+              <Feather name="refresh-cw" size={15} color={colors.onPrimary} />
+              <Text
+                style={[styles.primaryActionText, { color: colors.onPrimary }]}
+              >
+                Try Again
+              </Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.secondaryActionBtn}
               onPress={handleChooseAnotherBook}
             >
-              <Text style={styles.secondaryActionText}>
+              <Text
+                style={[
+                  styles.secondaryActionText,
+                  { color: colors.forestGreen },
+                ]}
+              >
                 Browse Readable Books
               </Text>
             </TouchableOpacity>
@@ -305,7 +633,11 @@ export default function BookReaderScreen({ route, navigation }: Props) {
           <ScrollView
             ref={scrollRef}
             style={styles.pageScroll}
-            contentContainerStyle={styles.pageContent}
+            contentContainerStyle={{
+              paddingHorizontal: spacing.lg,
+              paddingTop: spacing.md,
+              paddingBottom: spacing.xl,
+            }}
             showsVerticalScrollIndicator
           >
             <Text
@@ -313,62 +645,106 @@ export default function BookReaderScreen({ route, navigation }: Props) {
               style={[
                 styles.readingText,
                 {
+                  color: colors.text,
                   fontSize,
                   lineHeight: Math.round(fontSize * 1.62),
                 },
               ]}
             >
-              {currentPageText}
+              {currentText}
             </Text>
           </ScrollView>
 
-          {/* Bottom Page Navigation */}
-          <View style={styles.footerControls}>
+          {/* Bottom Section Controls */}
+          <View
+            style={[
+              styles.footerControls,
+              {
+                paddingHorizontal: spacing.lg,
+                backgroundColor: colors.surface,
+                borderTopColor: colors.border,
+                ...shadows.sm,
+              },
+            ]}
+          >
             <TouchableOpacity
               style={[
                 styles.pageNavBtn,
-                safePageIndex === 0 && styles.pageNavBtnDisabled,
+                {
+                  backgroundColor:
+                    safeSectionIndex === 0
+                      ? colors.surfaceElevated
+                      : colors.forestGreen,
+                  borderRadius: radius.pill,
+                },
               ]}
-              onPress={() => handleGoToPage(safePageIndex - 1)}
-              disabled={safePageIndex === 0}
+              onPress={() => handleGoToSection(safeSectionIndex - 1)}
+              disabled={safeSectionIndex === 0}
               activeOpacity={0.85}
             >
               <Feather
                 name="chevron-left"
                 size={18}
                 color={
-                  safePageIndex === 0 ? COLORS.secondaryText : COLORS.white
+                  safeSectionIndex === 0
+                    ? colors.secondaryText
+                    : colors.onPrimary
                 }
               />
               <Text
                 style={[
                   styles.pageNavText,
-                  safePageIndex === 0 && styles.pageNavTextDisabled,
+                  {
+                    color:
+                      safeSectionIndex === 0
+                        ? colors.secondaryText
+                        : colors.onPrimary,
+                  },
                 ]}
               >
                 Previous
               </Text>
             </TouchableOpacity>
 
-            <View style={styles.pageBadge}>
-              <Text style={styles.pageBadgeText}>
-                {safePageIndex + 1} / {totalPages}
+            <View
+              style={[
+                styles.pageBadge,
+                {
+                  backgroundColor: colors.background,
+                  borderColor: colors.border,
+                  borderRadius: radius.pill,
+                },
+              ]}
+            >
+              <Text style={[styles.pageBadgeText, { color: colors.heading }]}>
+                {progressPercent}%
               </Text>
             </View>
 
             <TouchableOpacity
               style={[
                 styles.pageNavBtn,
-                safePageIndex >= totalPages - 1 && styles.pageNavBtnDisabled,
+                {
+                  backgroundColor:
+                    safeSectionIndex >= totalSections - 1
+                      ? colors.surfaceElevated
+                      : colors.forestGreen,
+                  borderRadius: radius.pill,
+                },
               ]}
-              onPress={() => handleGoToPage(safePageIndex + 1)}
-              disabled={safePageIndex >= totalPages - 1}
+              onPress={() => handleGoToSection(safeSectionIndex + 1)}
+              disabled={safeSectionIndex >= totalSections - 1}
               activeOpacity={0.85}
             >
               <Text
                 style={[
                   styles.pageNavText,
-                  safePageIndex >= totalPages - 1 && styles.pageNavTextDisabled,
+                  {
+                    color:
+                      safeSectionIndex >= totalSections - 1
+                        ? colors.secondaryText
+                        : colors.onPrimary,
+                  },
                 ]}
               >
                 Next
@@ -377,9 +753,9 @@ export default function BookReaderScreen({ route, navigation }: Props) {
                 name="chevron-right"
                 size={18}
                 color={
-                  safePageIndex >= totalPages - 1
-                    ? COLORS.secondaryText
-                    : COLORS.white
+                  safeSectionIndex >= totalSections - 1
+                    ? colors.secondaryText
+                    : colors.onPrimary
                 }
               />
             </TouchableOpacity>
@@ -393,39 +769,24 @@ export default function BookReaderScreen({ route, navigation }: Props) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: COLORS.creamBackground,
     paddingTop: 48,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: SPACING.md,
-    paddingBottom: SPACING.sm,
+    paddingBottom: 12,
     borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
-    gap: SPACING.sm,
+    gap: 12,
   },
   headerBtn: {
     width: 38,
     height: 38,
-    borderRadius: RADIUS.pill,
-    backgroundColor: COLORS.white,
     borderWidth: 1,
-    borderColor: COLORS.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
   headerCenter: {
     flex: 1,
-  },
-  bookTitle: {
-    ...TYPOGRAPHY.h3,
-    fontSize: 15,
-    color: COLORS.deepGreen,
-  },
-  bookAuthor: {
-    ...TYPOGRAPHY.caption,
-    marginTop: 1,
   },
   fontControls: {
     flexDirection: 'row',
@@ -434,10 +795,7 @@ const styles = StyleSheet.create({
   fontBtn: {
     paddingHorizontal: 10,
     paddingVertical: 7,
-    borderRadius: RADIUS.sm,
-    backgroundColor: COLORS.lightSage,
     borderWidth: 1,
-    borderColor: COLORS.border,
   },
   btnDisabled: {
     opacity: 0.4,
@@ -445,128 +803,124 @@ const styles = StyleSheet.create({
   fontBtnLabel: {
     fontSize: 12.5,
     fontWeight: '700',
-    color: COLORS.deepGreen,
   },
   progressBarSection: {
-    paddingHorizontal: SPACING.lg,
-    paddingTop: SPACING.sm,
-    paddingBottom: SPACING.xs,
-    backgroundColor: COLORS.creamBackground,
+    paddingTop: 10,
+    paddingBottom: 10,
+    borderBottomWidth: 1,
   },
   progressTrack: {
     height: 4,
     borderRadius: 2,
-    backgroundColor: COLORS.lightSage,
     overflow: 'hidden',
   },
   progressFill: {
     height: '100%',
-    backgroundColor: COLORS.forestGreen,
     borderRadius: 2,
   },
   progressMetaRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    marginTop: 5,
+    marginTop: 6,
+    gap: 8,
   },
   progressText: {
+    flex: 1,
     fontSize: 11.5,
     fontWeight: '600',
-    color: COLORS.secondaryText,
   },
   progressPercent: {
     fontSize: 11.5,
     fontWeight: '700',
-    color: COLORS.forestGreen,
+  },
+  bookmarkRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 8,
+  },
+  bookmarkActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderWidth: 1,
+  },
+  bookmarkSecondaryBtn: {
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderWidth: 1,
+  },
+  bookmarkActionText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  removeBookmarkBtn: {
+    width: 28,
+    height: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   pageScroll: {
     flex: 1,
   },
-  pageContent: {
-    paddingHorizontal: SPACING.lg,
-    paddingTop: SPACING.md,
-    paddingBottom: SPACING.xl,
-  },
   readingText: {
     fontFamily: READER_SERIF_FONT,
-    color: COLORS.mainText,
   },
   footerControls: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: SPACING.lg,
-    paddingVertical: SPACING.sm + 2,
-    paddingBottom: Platform.OS === 'ios' ? 26 : SPACING.md,
-    backgroundColor: COLORS.white,
+    paddingVertical: 14,
+    paddingBottom: Platform.OS === 'ios' ? 26 : 16,
     borderTopWidth: 1,
-    borderTopColor: COLORS.border,
-    ...SHADOWS.sm,
   },
   pageNavBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: COLORS.forestGreen,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.xs + 3,
-    borderRadius: RADIUS.pill,
-  },
-  pageNavBtnDisabled: {
-    backgroundColor: COLORS.lightSage,
+    paddingHorizontal: 16,
+    paddingVertical: 11,
   },
   pageNavText: {
-    color: COLORS.white,
     fontWeight: '700',
     fontSize: 13.5,
   },
-  pageNavTextDisabled: {
-    color: COLORS.secondaryText,
-  },
   pageBadge: {
-    backgroundColor: COLORS.creamBackground,
-    paddingHorizontal: SPACING.md,
+    paddingHorizontal: 16,
     paddingVertical: 6,
-    borderRadius: RADIUS.pill,
     borderWidth: 1,
-    borderColor: COLORS.border,
   },
   pageBadgeText: {
     fontSize: 13,
     fontWeight: '700',
-    color: COLORS.deepGreen,
   },
   stateContainer: {
     flex: 1,
     justifyContent: 'center',
-    paddingHorizontal: SPACING.lg,
   },
   stateCard: {
-    backgroundColor: COLORS.white,
-    borderRadius: RADIUS.xl,
-    padding: SPACING.xl,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: COLORS.border,
-    gap: SPACING.sm,
-    ...SHADOWS.md,
+    gap: 12,
   },
   stateIconBadge: {
     width: 58,
     height: 58,
     borderRadius: 29,
-    backgroundColor: COLORS.lightSage,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: SPACING.xxs,
+    marginBottom: 4,
   },
   stateTitle: {
-    ...TYPOGRAPHY.h2,
     fontSize: 19,
+    fontWeight: '700',
     textAlign: 'center',
   },
   stateText: {
-    ...TYPOGRAPHY.bodySmall,
+    fontSize: 13.5,
     textAlign: 'center',
     lineHeight: 20,
   },
@@ -574,24 +928,20 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: SPACING.xs,
-    backgroundColor: COLORS.forestGreen,
-    paddingHorizontal: SPACING.lg,
-    paddingVertical: SPACING.sm + 2,
-    borderRadius: RADIUS.pill,
-    marginTop: SPACING.xs,
+    gap: 8,
+    paddingHorizontal: 22,
+    paddingVertical: 12,
+    marginTop: 6,
   },
   primaryActionText: {
-    color: COLORS.white,
     fontWeight: '700',
     fontSize: 14,
   },
   secondaryActionBtn: {
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.xs + 2,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
   },
   secondaryActionText: {
-    color: COLORS.forestGreen,
     fontWeight: '700',
     fontSize: 13.5,
   },

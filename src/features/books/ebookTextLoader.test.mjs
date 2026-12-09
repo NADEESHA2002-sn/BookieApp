@@ -3,8 +3,11 @@ import test from 'node:test';
 
 import {
   cleanEbookText,
+  extractChapterLabelAtOffset,
   getCharsPerPageForFontSize,
+  getSectionIndexForCharOffset,
   paginateEbookText,
+  splitEbookIntoSections,
 } from './ebookTextLoader.ts';
 
 test('strips Project Gutenberg boilerplate header and footer cleanly', () => {
@@ -41,5 +44,37 @@ test('adjusts characters per page monotonically for font sizes', () => {
   );
   assert.ok(
     getCharsPerPageForFontSize(18) > getCharsPerPageForFontSize(22)
+  );
+});
+
+test('extracts active chapter label and restores section index across font sizes', () => {
+  const chapter1 =
+    'CHAPTER I\n\n' +
+    'It is a truth universally acknowledged that a single man in possession of a good fortune must be in want of a wife. '.repeat(
+      14
+    );
+  const chapter2 =
+    '\n\nCHAPTER II\n\n' +
+    'Mr. Bennet was among the earliest of those who waited on Mr. Bingley. '.repeat(
+      14
+    );
+  const book = chapter1 + chapter2;
+
+  const sectionsSmallFont = splitEbookIntoSections(book, 1350);
+  const sectionsLargeFont = splitEbookIntoSections(book, 720);
+
+  const ch2Offset = book.indexOf('CHAPTER II') + 40;
+  assert.equal(extractChapterLabelAtOffset(book, 10), 'CHAPTER I');
+  assert.equal(extractChapterLabelAtOffset(book, ch2Offset), 'CHAPTER II');
+
+  const idxSmall = getSectionIndexForCharOffset(sectionsSmallFont, ch2Offset);
+  const idxLarge = getSectionIndexForCharOffset(sectionsLargeFont, ch2Offset);
+  assert.ok(
+    sectionsSmallFont[idxSmall].startOffset <= ch2Offset &&
+      ch2Offset < sectionsSmallFont[idxSmall].endOffset
+  );
+  assert.ok(
+    sectionsLargeFont[idxLarge].startOffset <= ch2Offset &&
+      ch2Offset < sectionsLargeFont[idxLarge].endOffset
   );
 });

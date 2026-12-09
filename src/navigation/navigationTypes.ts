@@ -3,7 +3,11 @@ import { Book } from '../features/books/booksTypes';
 
 export type MainTabParamList = {
   Home: undefined;
-  Books: undefined;
+  Books:
+    | {
+        initialQuery?: string;
+      }
+    | undefined;
   Favourites: undefined;
 };
 
@@ -12,6 +16,7 @@ export type RootStackParamList = {
   Login: undefined;
   Register: undefined;
   MainTabs: NavigatorScreenParams<MainTabParamList> | undefined;
+  Settings: undefined;
   BookDetails: {
     bookId: string;
     initialBook?: Book;
@@ -22,5 +27,6 @@ export type RootStackParamList = {
     author: string;
     gutenbergId?: string | null;
     iaIdentifier?: string | null;
+    initialCharOffset?: number;
   };
 };

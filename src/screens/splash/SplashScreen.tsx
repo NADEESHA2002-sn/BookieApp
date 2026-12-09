@@ -10,6 +10,7 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 
 import MagicalSparkles from '../../components/MagicalSparkles';
 import StorybookIllustration from '../../components/StorybookIllustration';
+import { useAppTheme } from '../../hooks/useAppTheme';
 import { RootStackParamList } from '../../navigation/navigationTypes';
 import { COLORS, TYPOGRAPHY } from '../../theme/theme';
 
@@ -25,6 +26,7 @@ type Props = NativeStackScreenProps<RootStackParamList, 'Splash'> & {
  * over an illustrated open storybook, then transitions once to Login.
  */
 export default function SplashScreen({ navigation, onSplashComplete }: Props) {
+  const { colors } = useAppTheme();
   const screenOpacity = useRef(new Animated.Value(1)).current;
   const bookOpacity = useRef(new Animated.Value(0)).current;
   const bookScale = useRef(new Animated.Value(0.88)).current;
@@ -167,11 +169,31 @@ export default function SplashScreen({ navigation, onSplashComplete }: Props) {
   ]);
 
   return (
-    <Animated.View style={[styles.container, { opacity: screenOpacity }]}>
+    <Animated.View
+      style={[
+        styles.container,
+        { opacity: screenOpacity, backgroundColor: colors.background },
+      ]}
+    >
       {/* Soft ambient green & gold background washes */}
-      <View style={styles.topSageGlow} />
-      <View style={styles.centerGoldGlow} />
-      <View style={styles.bottomSageGlow} />
+      <View
+        style={[
+          styles.topSageGlow,
+          { backgroundColor: colors.surfaceElevated },
+        ]}
+      />
+      <View
+        style={[
+          styles.centerGoldGlow,
+          { backgroundColor: colors.accentSoft },
+        ]}
+      />
+      <View
+        style={[
+          styles.bottomSageGlow,
+          { backgroundColor: colors.surfaceElevated },
+        ]}
+      />
 
       <View style={styles.stage}>
         <MagicalSparkles />
@@ -238,7 +260,9 @@ export default function SplashScreen({ navigation, onSplashComplete }: Props) {
                   ]}
                 />
 
-                <Text style={styles.letter}>{char}</Text>
+                <Text style={[styles.letter, { color: colors.heading }]}>
+                  {char}
+                </Text>
                 <View style={styles.letterGoldAccent} />
               </Animated.View>
             );
@@ -258,6 +282,7 @@ export default function SplashScreen({ navigation, onSplashComplete }: Props) {
           style={[
             styles.tagline,
             {
+              color: colors.forestGreen,
               opacity: taglineOpacity,
               transform: [{ translateY: taglineTranslateY }],
             },

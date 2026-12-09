@@ -12,13 +12,7 @@ import { Book } from '../features/books/booksTypes';
 import { getBookCoverUrl } from '../features/books/readingAvailability';
 import { toggleFavourite } from '../features/favourites/favouritesSlice';
 import { useAppDispatch, useAppSelector } from '../hooks/reduxHooks';
-import {
-  COLORS,
-  RADIUS,
-  SHADOWS,
-  SPACING,
-  TYPOGRAPHY,
-} from '../theme/theme';
+import { useAppTheme } from '../hooks/useAppTheme';
 
 interface BookCardProps {
   book: Book;
@@ -36,11 +30,13 @@ export default function BookCard({
   variant = 'compact',
 }: BookCardProps) {
   const dispatch = useAppDispatch();
+  const { colors, radius, spacing, shadows, typography } = useAppTheme();
+
   const isFavourite = useAppSelector((state) =>
     state.favourites.books.some((item) => item.key === book.key)
   );
 
-  const coverUrl = getBookCoverUrl(book.cover_i, variant === 'compact' ? 'M' : 'M');
+  const coverUrl = getBookCoverUrl(book.cover_i, 'M');
   const authorText =
     book.author_name && book.author_name.length > 0
       ? book.author_name.join(', ')
@@ -53,11 +49,29 @@ export default function BookCard({
   if (variant === 'row') {
     return (
       <TouchableOpacity
-        style={styles.rowCard}
+        style={[
+          styles.rowCard,
+          {
+            backgroundColor: colors.surface,
+            borderColor: colors.border,
+            borderRadius: radius.lg,
+            padding: spacing.sm,
+            gap: spacing.sm + 2,
+            ...shadows.sm,
+          },
+        ]}
         activeOpacity={0.85}
         onPress={() => onPress(book)}
       >
-        <View style={styles.rowCoverFrame}>
+        <View
+          style={[
+            styles.rowCoverFrame,
+            {
+              borderRadius: radius.sm,
+              backgroundColor: colors.surfaceElevated,
+            },
+          ]}
+        >
           {coverUrl ? (
             <Image
               source={{ uri: coverUrl }}
@@ -65,34 +79,84 @@ export default function BookCard({
               resizeMode="cover"
             />
           ) : (
-            <View style={styles.coverFallback}>
-              <Feather name="book" size={24} color={COLORS.forestGreen} />
+            <View
+              style={[
+                styles.coverFallback,
+                { backgroundColor: colors.surfaceElevated },
+              ]}
+            >
+              <Feather name="book" size={24} color={colors.forestGreen} />
             </View>
           )}
         </View>
 
         <View style={styles.rowInfo}>
-          <Text style={styles.rowTitle} numberOfLines={2}>
+          <Text
+            style={[typography.h3, styles.rowTitle, { color: colors.heading }]}
+            numberOfLines={2}
+          >
             {book.title}
           </Text>
-          <Text style={styles.rowAuthor} numberOfLines={1}>
+          <Text
+            style={[
+              typography.bodySmall,
+              styles.rowAuthor,
+              { color: colors.secondaryText },
+            ]}
+            numberOfLines={1}
+          >
             {authorText}
           </Text>
 
           <View style={styles.metaRow}>
             {Boolean(book.first_publish_year) && (
-              <View style={styles.yearBadge}>
-                <Text style={styles.yearText}>{book.first_publish_year}</Text>
+              <View
+                style={[
+                  styles.yearBadge,
+                  {
+                    backgroundColor: colors.background,
+                    borderColor: colors.border,
+                    borderRadius: radius.xs,
+                  },
+                ]}
+              >
+                <Text style={[styles.yearText, { color: colors.text }]}>
+                  {book.first_publish_year}
+                </Text>
               </View>
             )}
             {book.ebook_access === 'public' && (
-              <View style={styles.readBadge}>
-                <Text style={styles.readBadgeText}>Readable</Text>
+              <View
+                style={[
+                  styles.readBadge,
+                  {
+                    backgroundColor: colors.surfaceElevated,
+                    borderRadius: radius.xs,
+                  },
+                ]}
+              >
+                <Text
+                  style={[styles.readBadgeText, { color: colors.forestGreen }]}
+                >
+                  Readable
+                </Text>
               </View>
             )}
             {book.ebook_access === 'borrowable' && (
-              <View style={styles.previewBadge}>
-                <Text style={styles.previewBadgeText}>Preview</Text>
+              <View
+                style={[
+                  styles.previewBadge,
+                  {
+                    backgroundColor: colors.accentSoft,
+                    borderRadius: radius.xs,
+                  },
+                ]}
+              >
+                <Text
+                  style={[styles.previewBadgeText, { color: colors.heading }]}
+                >
+                  Preview
+                </Text>
               </View>
             )}
           </View>
@@ -101,7 +165,13 @@ export default function BookCard({
         <TouchableOpacity
           style={[
             styles.favButton,
-            isFavourite && styles.favButtonActive,
+            {
+              backgroundColor: isFavourite
+                ? colors.forestGreen
+                : colors.surfaceElevated,
+              borderColor: isFavourite ? colors.forestGreen : colors.border,
+              borderRadius: radius.pill,
+            },
           ]}
           onPress={handleToggleFavourite}
           hitSlop={8}
@@ -112,7 +182,7 @@ export default function BookCard({
           <Feather
             name="heart"
             size={18}
-            color={isFavourite ? COLORS.white : COLORS.forestGreen}
+            color={isFavourite ? colors.onPrimary : colors.forestGreen}
           />
         </TouchableOpacity>
       </TouchableOpacity>
@@ -121,11 +191,28 @@ export default function BookCard({
 
   return (
     <TouchableOpacity
-      style={styles.compactCard}
+      style={[
+        styles.compactCard,
+        {
+          backgroundColor: colors.surface,
+          borderColor: colors.border,
+          borderRadius: radius.lg,
+          padding: spacing.xs + 2,
+          ...shadows.md,
+        },
+      ]}
       activeOpacity={0.85}
       onPress={() => onPress(book)}
     >
-      <View style={styles.compactCoverFrame}>
+      <View
+        style={[
+          styles.compactCoverFrame,
+          {
+            borderRadius: radius.md,
+            backgroundColor: colors.surfaceElevated,
+          },
+        ]}
+      >
         {coverUrl ? (
           <Image
             source={{ uri: coverUrl }}
@@ -133,9 +220,17 @@ export default function BookCard({
             resizeMode="cover"
           />
         ) : (
-          <View style={styles.coverFallback}>
-            <Feather name="book" size={28} color={COLORS.forestGreen} />
-            <Text style={styles.fallbackLabel} numberOfLines={2}>
+          <View
+            style={[
+              styles.coverFallback,
+              { backgroundColor: colors.surfaceElevated },
+            ]}
+          >
+            <Feather name="book" size={28} color={colors.forestGreen} />
+            <Text
+              style={[styles.fallbackLabel, { color: colors.heading }]}
+              numberOfLines={2}
+            >
               {book.title}
             </Text>
           </View>
@@ -144,7 +239,11 @@ export default function BookCard({
         <TouchableOpacity
           style={[
             styles.compactFavButton,
-            isFavourite && styles.favButtonActive,
+            {
+              backgroundColor: isFavourite ? colors.forestGreen : colors.surface,
+              borderColor: isFavourite ? colors.forestGreen : colors.border,
+              borderRadius: radius.pill,
+            },
           ]}
           onPress={handleToggleFavourite}
           hitSlop={8}
@@ -155,19 +254,34 @@ export default function BookCard({
           <Feather
             name="heart"
             size={14}
-            color={isFavourite ? COLORS.white : COLORS.forestGreen}
+            color={isFavourite ? colors.onPrimary : colors.forestGreen}
           />
         </TouchableOpacity>
       </View>
 
-      <Text style={styles.compactTitle} numberOfLines={2}>
+      <Text
+        style={[
+          typography.h3,
+          styles.compactTitle,
+          { color: colors.heading, marginTop: spacing.sm },
+        ]}
+        numberOfLines={2}
+      >
         {book.title}
       </Text>
-      <Text style={styles.compactAuthor} numberOfLines={1}>
+      <Text
+        style={[
+          typography.caption,
+          { color: colors.secondaryText, marginTop: spacing.xxs },
+        ]}
+        numberOfLines={1}
+      >
         {authorText}
       </Text>
       {Boolean(book.first_publish_year) && (
-        <Text style={styles.compactYear}>{book.first_publish_year}</Text>
+        <Text style={[styles.compactYear, { color: colors.forestGreen }]}>
+          {book.first_publish_year}
+        </Text>
       )}
     </TouchableOpacity>
   );
@@ -176,17 +290,10 @@ export default function BookCard({
 const styles = StyleSheet.create({
   compactCard: {
     width: 152,
-    backgroundColor: COLORS.white,
-    borderRadius: RADIUS.lg,
-    padding: SPACING.xs + 2,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    ...SHADOWS.md,
   },
   compactCoverFrame: {
-    borderRadius: RADIUS.md,
     overflow: 'hidden',
-    backgroundColor: COLORS.lightSage,
     height: 184,
   },
   compactCover: {
@@ -195,52 +302,32 @@ const styles = StyleSheet.create({
   },
   compactFavButton: {
     position: 'absolute',
-    top: SPACING.xs,
-    right: SPACING.xs,
+    top: 8,
+    right: 8,
     width: 30,
     height: 30,
-    borderRadius: RADIUS.pill,
-    backgroundColor: 'rgba(255, 255, 255, 0.92)',
     borderWidth: 1,
-    borderColor: COLORS.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
   compactTitle: {
-    ...TYPOGRAPHY.h3,
     fontSize: 14,
-    color: COLORS.deepGreen,
-    marginTop: SPACING.sm,
     lineHeight: 19,
-  },
-  compactAuthor: {
-    ...TYPOGRAPHY.caption,
-    marginTop: SPACING.xxs,
   },
   compactYear: {
     fontSize: 11,
-    color: COLORS.forestGreen,
     fontWeight: '600',
     marginTop: 3,
   },
-
   rowCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: COLORS.white,
-    borderRadius: RADIUS.lg,
-    padding: SPACING.sm,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    gap: SPACING.sm + 2,
-    ...SHADOWS.sm,
   },
   rowCoverFrame: {
     width: 68,
     height: 98,
-    borderRadius: RADIUS.sm,
     overflow: 'hidden',
-    backgroundColor: COLORS.lightSage,
   },
   rowCover: {
     width: '100%',
@@ -251,83 +338,61 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   rowTitle: {
-    ...TYPOGRAPHY.h3,
     fontSize: 15,
-    color: COLORS.deepGreen,
     lineHeight: 20,
   },
   rowAuthor: {
-    ...TYPOGRAPHY.bodySmall,
     fontSize: 13,
     marginTop: 3,
   },
   metaRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: SPACING.xs,
-    marginTop: SPACING.xs,
+    gap: 8,
+    marginTop: 8,
   },
   yearBadge: {
-    backgroundColor: COLORS.creamBackground,
-    paddingHorizontal: SPACING.xs,
+    paddingHorizontal: 8,
     paddingVertical: 2,
-    borderRadius: RADIUS.xs,
     borderWidth: 1,
-    borderColor: COLORS.border,
   },
   yearText: {
     fontSize: 11,
     fontWeight: '600',
-    color: COLORS.mainText,
   },
   readBadge: {
-    backgroundColor: COLORS.lightSage,
-    paddingHorizontal: SPACING.xs,
+    paddingHorizontal: 8,
     paddingVertical: 2,
-    borderRadius: RADIUS.xs,
   },
   readBadgeText: {
     fontSize: 11,
     fontWeight: '600',
-    color: COLORS.forestGreen,
   },
   previewBadge: {
-    backgroundColor: COLORS.accentSoft,
-    paddingHorizontal: SPACING.xs,
+    paddingHorizontal: 8,
     paddingVertical: 2,
-    borderRadius: RADIUS.xs,
   },
   previewBadgeText: {
     fontSize: 11,
     fontWeight: '600',
-    color: COLORS.deepGreen,
   },
   favButton: {
     width: 38,
     height: 38,
-    borderRadius: RADIUS.pill,
-    backgroundColor: COLORS.lightSage,
     borderWidth: 1,
-    borderColor: COLORS.border,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  favButtonActive: {
-    backgroundColor: COLORS.forestGreen,
-    borderColor: COLORS.forestGreen,
   },
   coverFallback: {
     flex: 1,
-    backgroundColor: COLORS.lightSage,
     alignItems: 'center',
     justifyContent: 'center',
-    padding: SPACING.xs,
-    gap: SPACING.xs,
+    padding: 8,
+    gap: 8,
   },
   fallbackLabel: {
     fontSize: 11,
     fontWeight: '600',
-    color: COLORS.deepGreen,
     textAlign: 'center',
   },
 });

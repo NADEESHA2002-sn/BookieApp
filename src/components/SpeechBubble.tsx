@@ -1,6 +1,6 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { COLORS, RADIUS, SHADOWS, SPACING, TYPOGRAPHY } from '../theme/theme';
+import { useAppTheme } from '../hooks/useAppTheme';
 
 interface SpeechBubbleProps {
   speakerName: string;
@@ -16,20 +16,52 @@ export default function SpeechBubble({
   speakerTitle,
   message,
 }: SpeechBubbleProps) {
-  return (
-    <View style={styles.wrapper}>
-      <View style={styles.pointerOuter} />
-      <View style={styles.pointerInner} />
+  const { colors, radius, shadows, spacing, typography } = useAppTheme();
 
-      <View style={styles.bubble}>
-        <View style={styles.speakerRow}>
-          <View style={styles.goldDot} />
-          <Text style={styles.speakerText}>
+  return (
+    <View style={[styles.wrapper, { marginTop: spacing.xs }]}>
+      <View style={[styles.pointerOuter, { borderBottomColor: colors.border }]} />
+      <View
+        style={[styles.pointerInner, { borderBottomColor: colors.surface }]}
+      />
+
+      <View
+        style={[
+          styles.bubble,
+          {
+            backgroundColor: colors.surface,
+            borderRadius: radius.lg,
+            borderColor: colors.border,
+            paddingHorizontal: spacing.md,
+            paddingVertical: spacing.sm + 2,
+            ...shadows.sm,
+          },
+        ]}
+      >
+        <View style={[styles.speakerRow, { gap: spacing.xs, marginBottom: 4 }]}>
+          <View style={[styles.goldDot, { backgroundColor: colors.accent }]} />
+          <Text
+            style={[
+              typography.caption,
+              {
+                fontWeight: '700',
+                color: colors.forestGreen,
+                letterSpacing: 0.2,
+              },
+            ]}
+          >
             {speakerName}
             {speakerTitle ? ` · ${speakerTitle}` : ''}
           </Text>
         </View>
-        <Text style={styles.messageText}>{message}</Text>
+        <Text
+          style={[
+            typography.bodySmall,
+            { color: colors.text, lineHeight: 20 },
+          ]}
+        >
+          {message}
+        </Text>
       </View>
     </View>
   );
@@ -39,7 +71,6 @@ const styles = StyleSheet.create({
   wrapper: {
     width: '100%',
     alignItems: 'center',
-    marginTop: SPACING.xs,
   },
   pointerOuter: {
     width: 0,
@@ -49,7 +80,6 @@ const styles = StyleSheet.create({
     borderBottomWidth: 11,
     borderLeftColor: 'transparent',
     borderRightColor: 'transparent',
-    borderBottomColor: COLORS.border,
   },
   pointerInner: {
     width: 0,
@@ -60,40 +90,19 @@ const styles = StyleSheet.create({
     borderBottomWidth: 10,
     borderLeftColor: 'transparent',
     borderRightColor: 'transparent',
-    borderBottomColor: COLORS.white,
     zIndex: 1,
   },
   bubble: {
     width: '100%',
-    backgroundColor: COLORS.white,
-    borderRadius: RADIUS.lg,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.sm + 2,
-    ...SHADOWS.sm,
   },
   speakerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: SPACING.xs,
-    marginBottom: SPACING.xxs,
   },
   goldDot: {
     width: 7,
     height: 7,
     borderRadius: 4,
-    backgroundColor: COLORS.softGold,
-  },
-  speakerText: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: '700',
-    color: COLORS.forestGreen,
-    letterSpacing: 0.2,
-  },
-  messageText: {
-    ...TYPOGRAPHY.bodySmall,
-    color: COLORS.mainText,
-    lineHeight: 20,
   },
 });

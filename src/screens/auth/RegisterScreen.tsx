@@ -21,18 +21,13 @@ import {
   registerSchema,
   RegisterFormData,
 } from '../../features/auth/authValidation';
+import { useAppTheme } from '../../hooks/useAppTheme';
 import { RootStackParamList } from '../../navigation/navigationTypes';
-import {
-  COLORS,
-  RADIUS,
-  SHADOWS,
-  SPACING,
-  TYPOGRAPHY,
-} from '../../theme/theme';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Register'>;
 
 export default function RegisterScreen({ navigation }: Props) {
+  const { colors, radius, shadows, spacing, typography } = useAppTheme();
   const [registerUser, { isLoading }] = useRegisterMutation();
   const [showPassword, setShowPassword] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
@@ -81,17 +76,34 @@ export default function RegisterScreen({ navigation }: Props) {
     secure = false
   ) => (
     <>
-      <Text style={styles.label}>{label}</Text>
-      <View style={styles.inputContainer}>
-        <Feather name={icon} size={17} color={COLORS.forestGreen} />
+      <Text
+        style={[
+          typography.label,
+          { color: colors.text, marginTop: spacing.md, marginBottom: spacing.xs },
+        ]}
+      >
+        {label}
+      </Text>
+      <View
+        style={[
+          styles.inputContainer,
+          {
+            backgroundColor: colors.inputBg,
+            borderColor: colors.border,
+            borderRadius: radius.md,
+            paddingHorizontal: spacing.sm + 2,
+          },
+        ]}
+      >
+        <Feather name={icon} size={17} color={colors.forestGreen} />
         <Controller
           control={control}
           name={name}
           render={({ field: { onChange, onBlur, value } }) => (
             <TextInput
-              style={styles.input}
+              style={[styles.input, { color: colors.text }]}
               placeholder={placeholder}
-              placeholderTextColor={COLORS.secondaryText}
+              placeholderTextColor={colors.secondaryText}
               value={value}
               onChangeText={onChange}
               onBlur={onBlur}
@@ -112,55 +124,132 @@ export default function RegisterScreen({ navigation }: Props) {
             <Feather
               name={showPassword ? 'eye-off' : 'eye'}
               size={18}
-              color={COLORS.secondaryText}
+              color={colors.secondaryText}
             />
           </TouchableOpacity>
         )}
       </View>
 
       {errors[name] && (
-        <Text style={styles.errorText}>{errors[name].message}</Text>
+        <Text style={[styles.errorText, { color: colors.danger }]}>
+          {errors[name].message}
+        </Text>
       )}
     </>
   );
 
   return (
     <KeyboardAvoidingView
-      style={styles.container}
+      style={[styles.container, { backgroundColor: colors.background }]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <View style={styles.ambientTopGlow} pointerEvents="none" />
+      <View
+        style={[
+          styles.ambientTopGlow,
+          { backgroundColor: colors.surfaceElevated },
+        ]}
+        pointerEvents="none"
+      />
 
       <ScrollView
-        contentContainerStyle={styles.content}
+        contentContainerStyle={{
+          flexGrow: 1,
+          justifyContent: 'center',
+          paddingHorizontal: spacing.lg,
+          paddingVertical: spacing.xl,
+        }}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        <View style={styles.brandHeader}>
-          <Text style={styles.logo}>BOOKIE</Text>
-          <View style={styles.goldRule} />
+        <View style={[styles.brandHeader, { marginBottom: spacing.md }]}>
+          <Text
+            style={[
+              typography.brandTitle,
+              { fontSize: 28, color: colors.heading },
+            ]}
+          >
+            BOOKIE
+          </Text>
+          <View
+            style={[
+              styles.goldRule,
+              { backgroundColor: colors.accent, marginTop: spacing.xs },
+            ]}
+          />
         </View>
 
-        <View style={styles.card}>
-          <Text style={styles.heading}>Create Account</Text>
-          <Text style={styles.subtitle}>
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: colors.surface,
+              borderRadius: radius.xl,
+              padding: spacing.lg,
+              borderColor: colors.border,
+              ...shadows.md,
+            },
+          ]}
+        >
+          <Text
+            style={[typography.h1, { fontSize: 24, color: colors.heading }]}
+          >
+            Create Account
+          </Text>
+          <Text
+            style={[
+              typography.bodySmall,
+              { color: colors.secondaryText, marginTop: spacing.xxs },
+            ]}
+          >
             Start your personal reading journey.
           </Text>
 
-          {renderField('firstName', 'First Name', 'Enter your first name', 'user')}
+          {renderField(
+            'firstName',
+            'First Name',
+            'Enter your first name',
+            'user'
+          )}
           {renderField('lastName', 'Last Name', 'Enter your last name', 'user')}
           {renderField('email', 'Email', 'Enter your email', 'mail')}
           {renderField('username', 'Username', 'Choose a username', 'at-sign')}
-          {renderField('password', 'Password', 'Create a password', 'lock', true)}
+          {renderField(
+            'password',
+            'Password',
+            'Create a password',
+            'lock',
+            true
+          )}
 
           {!!errorMessage && (
-            <View style={styles.errorBanner}>
-              <Text style={styles.errorBannerText}>{errorMessage}</Text>
+            <View
+              style={[
+                styles.errorBanner,
+                {
+                  backgroundColor: colors.dangerLight,
+                  borderRadius: radius.sm,
+                  padding: spacing.sm,
+                  marginTop: spacing.md,
+                },
+              ]}
+            >
+              <Text style={[styles.errorBannerText, { color: colors.danger }]}>
+                {errorMessage}
+              </Text>
             </View>
           )}
 
           <TouchableOpacity
-            style={[styles.button, isLoading && styles.buttonDisabled]}
+            style={[
+              styles.button,
+              {
+                backgroundColor: colors.forestGreen,
+                borderRadius: radius.md,
+                marginTop: spacing.lg,
+                ...shadows.sm,
+              },
+              isLoading && styles.buttonDisabled,
+            ]}
             activeOpacity={0.85}
             onPress={() => {
               void handleSubmit(onRegister)();
@@ -168,17 +257,29 @@ export default function RegisterScreen({ navigation }: Props) {
             disabled={isLoading}
           >
             {isLoading ? (
-              <ActivityIndicator color={COLORS.white} />
+              <ActivityIndicator color={colors.onPrimary} />
             ) : (
-              <Text style={styles.buttonText}>Create Account</Text>
+              <Text style={[typography.button, { color: colors.onPrimary }]}>
+                Create Account
+              </Text>
             )}
           </TouchableOpacity>
         </View>
 
-        <View style={styles.loginRow}>
-          <Text style={styles.footerText}>Already have an account?</Text>
+        <View
+          style={[
+            styles.loginRow,
+            { marginTop: spacing.lg, marginBottom: spacing.md },
+          ]}
+        >
+          <Text style={[typography.bodySmall, { color: colors.secondaryText }]}>
+            Already have an account?
+          </Text>
           <TouchableOpacity onPress={() => navigation.navigate('Login')}>
-            <Text style={styles.loginLink}> Sign In</Text>
+            <Text style={[styles.loginLink, { color: colors.forestGreen }]}>
+              {' '}
+              Sign In
+            </Text>
           </TouchableOpacity>
         </View>
       </ScrollView>
@@ -189,7 +290,6 @@ export default function RegisterScreen({ navigation }: Props) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: COLORS.creamBackground,
   },
   ambientTopGlow: {
     position: 'absolute',
@@ -198,111 +298,56 @@ const styles = StyleSheet.create({
     width: 240,
     height: 240,
     borderRadius: 120,
-    backgroundColor: COLORS.lightSage,
     opacity: 0.65,
-  },
-  content: {
-    flexGrow: 1,
-    justifyContent: 'center',
-    paddingHorizontal: SPACING.lg,
-    paddingVertical: SPACING.xl,
   },
   brandHeader: {
     alignItems: 'center',
-    marginBottom: SPACING.md,
-  },
-  logo: {
-    ...TYPOGRAPHY.brandTitle,
-    fontSize: 28,
   },
   goldRule: {
     width: 40,
     height: 2,
     borderRadius: 1,
-    backgroundColor: COLORS.softGold,
-    marginTop: SPACING.xs,
   },
   card: {
-    backgroundColor: COLORS.white,
-    borderRadius: RADIUS.xl,
-    padding: SPACING.lg,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    ...SHADOWS.md,
-  },
-  heading: {
-    ...TYPOGRAPHY.h1,
-    fontSize: 24,
-  },
-  subtitle: {
-    ...TYPOGRAPHY.bodySmall,
-    marginTop: SPACING.xxs,
-  },
-  label: {
-    ...TYPOGRAPHY.label,
-    marginTop: SPACING.md,
-    marginBottom: SPACING.xs,
   },
   inputContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: COLORS.creamBackground,
-    borderColor: COLORS.border,
     borderWidth: 1,
-    borderRadius: RADIUS.md,
-    paddingHorizontal: SPACING.sm + 2,
     minHeight: 50,
   },
   input: {
     flex: 1,
-    paddingVertical: SPACING.sm,
-    paddingHorizontal: SPACING.sm,
-    color: COLORS.mainText,
+    paddingVertical: 12,
+    paddingHorizontal: 12,
     fontSize: 15,
   },
   errorText: {
-    color: COLORS.danger,
     fontSize: 12,
     marginTop: 5,
   },
   errorBanner: {
-    backgroundColor: COLORS.dangerLight,
-    borderRadius: RADIUS.sm,
-    padding: SPACING.sm,
-    marginTop: SPACING.md,
+    width: '100%',
   },
   errorBannerText: {
-    color: COLORS.danger,
     fontSize: 13,
     textAlign: 'center',
   },
   button: {
-    backgroundColor: COLORS.forestGreen,
     minHeight: 54,
-    borderRadius: RADIUS.md,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: SPACING.lg,
-    ...SHADOWS.sm,
   },
   buttonDisabled: {
     opacity: 0.75,
-  },
-  buttonText: {
-    ...TYPOGRAPHY.button,
   },
   loginRow: {
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
-    marginTop: SPACING.lg,
-    marginBottom: SPACING.md,
-  },
-  footerText: {
-    ...TYPOGRAPHY.bodySmall,
   },
   loginLink: {
-    color: COLORS.forestGreen,
     fontWeight: '700',
     fontSize: 14,
   },

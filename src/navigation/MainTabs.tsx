@@ -6,31 +6,33 @@ import { Feather } from '@expo/vector-icons';
 import HomeScreen from '../screens/home/HomeScreen';
 import BooksScreen from '../screens/books/BooksScreen';
 import FavouritesScreen from '../screens/favourites/FavouritesScreen';
+import { useAppTheme } from '../hooks/useAppTheme';
 import { MainTabParamList } from './navigationTypes';
-import { COLORS, SHADOWS } from '../theme/theme';
 
 const Tab = createBottomTabNavigator<MainTabParamList>();
 
 export default function MainTabs() {
+  const { colors, shadows } = useAppTheme();
+
   return (
     <Tab.Navigator
       screenOptions={({ route }) => ({
         headerShown: false,
-        tabBarActiveTintColor: COLORS.forestGreen,
-        tabBarInactiveTintColor: COLORS.secondaryText,
+        tabBarActiveTintColor: colors.forestGreen,
+        tabBarInactiveTintColor: colors.secondaryText,
         tabBarLabelStyle: {
           fontSize: 12,
           fontWeight: '600',
           marginTop: 2,
         },
         tabBarStyle: {
-          backgroundColor: COLORS.white,
+          backgroundColor: colors.surface,
           height: Platform.OS === 'ios' ? 84 : 68,
           paddingBottom: Platform.OS === 'ios' ? 24 : 10,
           paddingTop: 10,
           borderTopWidth: 1,
-          borderTopColor: COLORS.border,
-          ...SHADOWS.sm,
+          borderTopColor: colors.border,
+          ...shadows.sm,
         },
         tabBarIcon: ({ color, size, focused }) => {
           const iconMap: Record<

@@ -1,13 +1,46 @@
 import { Platform, TextStyle, ViewStyle } from 'react-native';
 
-/**
- * Central theme configuration for Bookie.
- * Defines the Forest Green & Cream visual identity, spacing scale,
- * typography tokens, border radii, and cross-platform shadows.
- */
+export type ThemeMode = 'light' | 'dark';
 
-export const COLORS = {
+export interface ThemeColors {
   // Core brand palette
+  forestGreen: string;
+  deepGreen: string;
+  sageGreen: string;
+  lightSage: string;
+  creamBackground: string;
+  white: string;
+  softGold: string;
+  mainText: string;
+  secondaryText: string;
+
+  // Semantic tokens
+  primary: string;
+  primaryDark: string;
+  primaryDeep: string;
+  primaryMuted: string;
+  primaryLight: string;
+  background: string;
+  surface: string;
+  surfaceElevated: string;
+  heading: string;
+  onPrimary: string;
+  accent: string;
+  accentSoft: string;
+  glowGreen: string;
+  glowGold: string;
+  dark: string;
+  text: string;
+  border: string;
+  inputBg: string;
+  danger: string;
+  dangerLight: string;
+}
+
+/**
+ * Light mode palette — warm cream & forest green storybook identity.
+ */
+export const LIGHT_COLORS: ThemeColors = {
   forestGreen: '#245C45',
   deepGreen: '#183F32',
   sageGreen: '#A8C5A5',
@@ -18,13 +51,16 @@ export const COLORS = {
   mainText: '#24382D',
   secondaryText: '#78877C',
 
-  // Semantic aliases
   primary: '#245C45',
   primaryDark: '#183F32',
+  primaryDeep: '#183F32',
   primaryMuted: '#A8C5A5',
   primaryLight: '#E5EEE2',
   background: '#FAF8EF',
   surface: '#FFFFFF',
+  surfaceElevated: '#E5EEE2',
+  heading: '#183F32',
+  onPrimary: '#FFFFFF',
   accent: '#E7C875',
   accentSoft: 'rgba(231, 200, 117, 0.22)',
   glowGreen: 'rgba(168, 197, 165, 0.35)',
@@ -32,10 +68,52 @@ export const COLORS = {
   dark: '#183F32',
   text: '#24382D',
   border: '#DCE6D9',
-  inputBg: '#FFFFFF',
+  inputBg: '#FAF8EF',
   danger: '#C64B4B',
   dangerLight: '#FBEAEA',
-} as const;
+};
+
+/**
+ * Dark mode palette — midnight pine library with luminous sage and soft gold.
+ */
+export const DARK_COLORS: ThemeColors = {
+  forestGreen: '#3C8D6B',
+  deepGreen: '#ECF4EE',
+  sageGreen: '#6F997A',
+  lightSage: '#1E3329',
+  creamBackground: '#101B16',
+  white: '#172720',
+  softGold: '#E7C875',
+  mainText: '#DCE7DD',
+  secondaryText: '#97AA9D',
+
+  primary: '#3C8D6B',
+  primaryDark: '#153427',
+  primaryDeep: '#153427',
+  primaryMuted: '#537B60',
+  primaryLight: '#1E3329',
+  background: '#101B16',
+  surface: '#172720',
+  surfaceElevated: '#21382D',
+  heading: '#ECF4EE',
+  onPrimary: '#FFFFFF',
+  accent: '#E7C875',
+  accentSoft: 'rgba(231, 200, 117, 0.16)',
+  glowGreen: 'rgba(60, 141, 107, 0.24)',
+  glowGold: 'rgba(231, 200, 117, 0.28)',
+  dark: '#ECF4EE',
+  text: '#DCE7DD',
+  border: '#2B4437',
+  inputBg: '#12201A',
+  danger: '#E57373',
+  dangerLight: '#361D20',
+};
+
+export const COLORS = LIGHT_COLORS;
+
+export function getColorsForTheme(mode: ThemeMode): ThemeColors {
+  return mode === 'dark' ? DARK_COLORS : LIGHT_COLORS;
+}
 
 export const SPACING = {
   xxs: 4,
@@ -147,23 +225,23 @@ export const TYPOGRAPHY: Record<string, TextStyle> = {
 
 export const SHADOWS: Record<'sm' | 'md' | 'lg' | 'goldGlow', ViewStyle> = {
   sm: {
-    shadowColor: COLORS.deepGreen,
+    shadowColor: '#0A1611',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.06,
+    shadowOpacity: 0.08,
     shadowRadius: 6,
     elevation: 2,
   },
   md: {
-    shadowColor: COLORS.deepGreen,
+    shadowColor: '#0A1611',
     shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.09,
+    shadowOpacity: 0.12,
     shadowRadius: 14,
     elevation: 4,
   },
   lg: {
-    shadowColor: COLORS.deepGreen,
+    shadowColor: '#0A1611',
     shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.14,
+    shadowOpacity: 0.16,
     shadowRadius: 20,
     elevation: 7,
   },

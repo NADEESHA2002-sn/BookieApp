@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { Animated, Easing, StyleSheet, View } from 'react-native';
+import { useAppTheme } from '../hooks/useAppTheme';
 import { COLORS } from '../theme/theme';
 
 interface StorybookIllustrationProps {
@@ -15,6 +16,7 @@ export default function StorybookIllustration({
   scale = 1,
   animated = true,
 }: StorybookIllustrationProps) {
+  const { colors } = useAppTheme();
   const glowPulse = useRef(new Animated.Value(0)).current;
   const bookFloat = useRef(new Animated.Value(0)).current;
 
@@ -88,6 +90,7 @@ export default function StorybookIllustration({
         style={[
           styles.greenAura,
           {
+            backgroundColor: colors.surfaceElevated,
             opacity: auraOpacity,
             transform: [{ scale: auraScale }],
           },
@@ -99,6 +102,7 @@ export default function StorybookIllustration({
         style={[
           styles.goldAura,
           {
+            backgroundColor: colors.accentSoft,
             opacity: auraOpacity,
             transform: [{ scale: auraScale }],
           },
@@ -144,7 +148,12 @@ export default function StorybookIllustration({
 
         {/* Golden ribbon bookmark */}
         <View style={styles.bookmarkRibbon}>
-          <View style={styles.bookmarkNotch} />
+          <View
+            style={[
+              styles.bookmarkNotch,
+              { borderBottomColor: colors.background },
+            ]}
+          />
         </View>
       </Animated.View>
     </View>

@@ -4,6 +4,7 @@ import {
   Alert,
   Image,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   ScrollView,
   StyleSheet,
@@ -33,19 +34,17 @@ import { toggleFavourite } from '../../features/favourites/favouritesSlice';
 import {
   addBookNote,
   addBookPhoto,
+  clearBookJournal,
   deleteBookNote,
   removeBookPhoto,
+  replaceBookPhoto,
+  updateBookNote,
 } from '../../features/journal/journalSlice';
 import { journalStorage } from '../../features/journal/journalStorage';
+import { removeReadingBookmark } from '../../features/reading/readingProgressSlice';
 import { useAppDispatch, useAppSelector } from '../../hooks/reduxHooks';
+import { useAppTheme } from '../../hooks/useAppTheme';
 import { RootStackParamList } from '../../navigation/navigationTypes';
-import {
-  COLORS,
-  RADIUS,
-  SHADOWS,
-  SPACING,
-  TYPOGRAPHY,
-} from '../../theme/theme';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'BookDetails'>;
 
@@ -53,8 +52,11 @@ export default function BookDetailsScreen({ route, navigation }: Props) {
   const { bookId, initialBook } = route.params;
   const workKey = normalizeWorkKey(bookId);
   const dispatch = useAppDispatch();
+  const { colors, radius, shadows, spacing, typography } = useAppTheme();
 
   const [noteInput, setNoteInput] = useState('');
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [editingNoteText, setEditingNoteText] = useState('');
   const [isSavingPhoto, setIsSavingPhoto] = useState(false);
 
   const isFavourite = useAppSelector((state) =>
@@ -62,6 +64,9 @@ export default function BookDetailsScreen({ route, navigation }: Props) {
   );
   const journalEntry = useAppSelector(
     (state) => state.journal.entries[workKey]
+  );
+  const readingProgress = useAppSelector(
+    (state) => state.readingProgress.byBookId[workKey]
   );
 
   const detailsQuery = useGetBookDetailsQuery(workKey);
@@ -97,7 +102,8 @@ export default function BookDetailsScreen({ route, navigation }: Props) {
 
     return {
       key: workKey,
-      title: details?.title ?? initialBook?.title ?? meta?.title ?? 'Untitled Book',
+      title:
+        details?.title ?? initialBook?.title ?? meta?.title ?? 'Untitled Book',
       author_name: resolvedAuthors,
       cover_i:
         initialBook?.cover_i ??
@@ -153,7 +159,46 @@ export default function BookDetailsScreen({ route, navigation }: Props) {
     (needsSearchMeta && searchMetaQuery.isLoading) ||
     editionsQuery.isLoading;
 
-  const handleOpenReader = () => {
+  const notes = journalEntry?.notes ?? [];
+  const photos = journalEntry?.photos ?? [];
+  const hasSavedJournal = notes.length > 0 || photos.length > 0;
+
+  const hasSavedProgress = Boolean(
+    readingProgress &&
+      (readingProgress.lastCharOffset > 0 ||
+        readingProgress.lastProgressPercent > 0)
+  );
+  const savedBookmark = readingProgress?.bookmark ?? null;
+
+  const handleToggleFavourite = () => {
+    if (isFavourite && hasSavedJournal) {
+      Alert.alert(
+        'Remove from Favourites?',
+        'This book has saved entries in My Reading Journal. What would you like to do with your notes and photos?',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Keep Journal & Remove',
+            onPress: () => dispatch(toggleFavourite(mergedBook)),
+          },
+          {
+            text: 'Remove & Delete Journal',
+            style: 'destructive',
+            onPress: () => {
+              photos.forEach((p) => journalStorage.deletePersistedPhoto(p.uri));
+              dispatch(clearBookJournal({ bookId: workKey }));
+              dispatch(toggleFavourite(mergedBook));
+            },
+          },
+        ]
+      );
+      return;
+    }
+
+    dispatch(toggleFavourite(mergedBook));
+  };
+
+  const handleOpenReader = (initialCharOffset?: number) => {
     if (readingAvailability.mode !== 'full') {
       return;
     }
@@ -164,6 +209,7 @@ export default function BookDetailsScreen({ route, navigation }: Props) {
       author: authorLabel,
       gutenbergId: readingAvailability.gutenbergId,
       iaIdentifier: readingAvailability.iaIdentifier,
+      initialCharOffset,
     });
   };
 
@@ -180,47 +226,90 @@ export default function BookDetailsScreen({ route, navigation }: Props) {
     setNoteInput('');
   };
 
-  const handlePickPhoto = async (source: 'library' | 'camera') => {
+  const handleStartEditNote = (noteId: string, currentText: string) => {
+    setEditingNoteId(noteId);
+    setEditingNoteText(currentText);
+  };
+
+  const handleSaveEditedNote = () => {
+    if (!editingNoteId || !editingNoteText.trim()) {
+      return;
+    }
+    dispatch(
+      updateBookNote({
+        bookId: workKey,
+        noteId: editingNoteId,
+        text: editingNoteText,
+      })
+    );
+    setEditingNoteId(null);
+    setEditingNoteText('');
+  };
+
+  const showDeniedPermissionAlert = (
+    kind: 'camera' | 'gallery',
+    canAskAgain: boolean
+  ) => {
+    const label = kind === 'camera' ? 'Camera' : 'Photo Library';
+    const message = canAskAgain
+      ? `${label} access was denied. Please grant permission when prompted to attach reading photos.`
+      : `${label} permission was permanently denied. Please enable it in your device Settings to attach reading photos.`;
+
+    if (!canAskAgain) {
+      Alert.alert(`${label} Permission Required`, message, [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Open Settings',
+          onPress: () => {
+            void Linking.openSettings();
+          },
+        },
+      ]);
+    } else {
+      Alert.alert(`${label} Permission Denied`, message);
+    }
+  };
+
+  const pickAndStorePhoto = async (
+    source: 'library' | 'camera'
+  ): Promise<string | null> => {
+    if (source === 'camera') {
+      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      if (!perm.granted) {
+        showDeniedPermissionAlert('camera', perm.canAskAgain);
+        return null;
+      }
+      const res = await ImagePicker.launchCameraAsync({
+        mediaTypes: ['images'],
+        quality: 0.8,
+      });
+      if (res.canceled || !res.assets?.[0]?.uri) {
+        return null;
+      }
+      return journalStorage.persistPickedPhoto(res.assets[0].uri);
+    }
+
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      showDeniedPermissionAlert('gallery', perm.canAskAgain);
+      return null;
+    }
+    const res = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      quality: 0.8,
+    });
+    if (res.canceled || !res.assets?.[0]?.uri) {
+      return null;
+    }
+    return journalStorage.persistPickedPhoto(res.assets[0].uri);
+  };
+
+  const handleAddPhoto = async (source: 'library' | 'camera') => {
     setIsSavingPhoto(true);
     try {
-      if (source === 'camera') {
-        const perm = await ImagePicker.requestCameraPermissionsAsync();
-        if (!perm.granted) {
-          Alert.alert(
-            'Permission needed',
-            'Camera permission is required to take a reading photo.'
-          );
-          return;
-        }
-        const res = await ImagePicker.launchCameraAsync({
-          mediaTypes: ['images'],
-          quality: 0.8,
-        });
-        if (!res.canceled && res.assets?.[0]?.uri) {
-          const savedUri = await journalStorage.persistPickedPhoto(
-            res.assets[0].uri
-          );
-          dispatch(addBookPhoto({ bookId: workKey, uri: savedUri }));
-        }
-      } else {
-        const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (!perm.granted) {
-          Alert.alert(
-            'Permission needed',
-            'Photo library permission is required to attach a photo.'
-          );
-          return;
-        }
-        const res = await ImagePicker.launchImageLibraryAsync({
-          mediaTypes: ['images'],
-          quality: 0.8,
-        });
-        if (!res.canceled && res.assets?.[0]?.uri) {
-          const savedUri = await journalStorage.persistPickedPhoto(
-            res.assets[0].uri
-          );
-          dispatch(addBookPhoto({ bookId: workKey, uri: savedUri }));
-        }
+      const savedUri = await pickAndStorePhoto(source);
+      if (savedUri) {
+        dispatch(addBookPhoto({ bookId: workKey, uri: savedUri }));
       }
     } catch {
       Alert.alert('Photo error', 'Could not attach photo. Please try again.');
@@ -229,36 +318,80 @@ export default function BookDetailsScreen({ route, navigation }: Props) {
     }
   };
 
+  const handleReplacePhoto = (photoId: string, oldUri: string) => {
+    const runReplace = async (source: 'library' | 'camera') => {
+      setIsSavingPhoto(true);
+      try {
+        const newUri = await pickAndStorePhoto(source);
+        if (newUri) {
+          journalStorage.deletePersistedPhoto(oldUri);
+          dispatch(replaceBookPhoto({ bookId: workKey, photoId, uri: newUri }));
+        }
+      } catch {
+        Alert.alert(
+          'Photo error',
+          'Could not replace photo. Please try again.'
+        );
+      } finally {
+        setIsSavingPhoto(false);
+      }
+    };
+
+    Alert.alert('Replace Photo', 'Choose a new source for this reading photo:', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Gallery', onPress: () => void runReplace('library') },
+      { text: 'Camera', onPress: () => void runReplace('camera') },
+    ]);
+  };
+
   const handleDeletePhoto = (photoId: string, uri: string) => {
     journalStorage.deletePersistedPhoto(uri);
     dispatch(removeBookPhoto({ bookId: workKey, photoId }));
   };
 
-  const notes = journalEntry?.notes ?? [];
-  const photos = journalEntry?.photos ?? [];
-
   return (
     <KeyboardAvoidingView
-      style={styles.container}
+      style={[styles.container, { backgroundColor: colors.background }]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       {/* Top Bar */}
-      <View style={styles.topBar}>
+      <View style={[styles.topBar, { paddingHorizontal: spacing.lg }]}>
         <TouchableOpacity
-          style={styles.circleBtn}
+          style={[
+            styles.circleBtn,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.border,
+              borderRadius: radius.pill,
+              ...shadows.sm,
+            },
+          ]}
           onPress={() => navigation.goBack()}
           accessibilityLabel="Go back"
         >
-          <Feather name="arrow-left" size={20} color={COLORS.deepGreen} />
+          <Feather name="arrow-left" size={20} color={colors.heading} />
         </TouchableOpacity>
 
-        <Text style={styles.topBarTitle} numberOfLines={1}>
+        <Text
+          style={[typography.h3, styles.topBarTitle, { color: colors.heading }]}
+          numberOfLines={1}
+        >
           Book Details
         </Text>
 
         <TouchableOpacity
-          style={[styles.circleBtn, isFavourite && styles.circleBtnActive]}
-          onPress={() => dispatch(toggleFavourite(mergedBook))}
+          style={[
+            styles.circleBtn,
+            {
+              backgroundColor: isFavourite
+                ? colors.forestGreen
+                : colors.surface,
+              borderColor: isFavourite ? colors.forestGreen : colors.border,
+              borderRadius: radius.pill,
+              ...shadows.sm,
+            },
+          ]}
+          onPress={handleToggleFavourite}
           accessibilityLabel={
             isFavourite ? 'Remove from favourites' : 'Add to favourites'
           }
@@ -266,7 +399,7 @@ export default function BookDetailsScreen({ route, navigation }: Props) {
           <Feather
             name="heart"
             size={19}
-            color={isFavourite ? COLORS.white : COLORS.forestGreen}
+            color={isFavourite ? colors.onPrimary : colors.forestGreen}
           />
         </TouchableOpacity>
       </View>
@@ -274,11 +407,36 @@ export default function BookDetailsScreen({ route, navigation }: Props) {
       <ScrollView
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={{
+          paddingHorizontal: spacing.lg,
+          paddingBottom: spacing.xxl,
+          gap: spacing.md,
+        }}
       >
         {/* Cover & Primary Metadata */}
-        <View style={styles.heroCard}>
-          <View style={styles.coverFrame}>
+        <View
+          style={[
+            styles.heroCard,
+            {
+              backgroundColor: colors.surface,
+              borderRadius: radius.xl,
+              padding: spacing.lg,
+              borderColor: colors.border,
+              ...shadows.md,
+            },
+          ]}
+        >
+          <View
+            style={[
+              styles.coverFrame,
+              {
+                borderRadius: radius.lg,
+                backgroundColor: colors.surfaceElevated,
+                borderColor: colors.border,
+                ...shadows.md,
+              },
+            ]}
+          >
             {coverUrl ? (
               <Image
                 source={{ uri: coverUrl }}
@@ -287,26 +445,63 @@ export default function BookDetailsScreen({ route, navigation }: Props) {
               />
             ) : (
               <View style={styles.coverFallback}>
-                <Feather name="book" size={44} color={COLORS.forestGreen} />
-                <Text style={styles.coverFallbackText} numberOfLines={3}>
+                <Feather name="book" size={44} color={colors.forestGreen} />
+                <Text
+                  style={[
+                    typography.caption,
+                    {
+                      fontWeight: '700',
+                      color: colors.heading,
+                      textAlign: 'center',
+                    },
+                  ]}
+                  numberOfLines={3}
+                >
                   {mergedBook.title}
                 </Text>
               </View>
             )}
           </View>
 
-          <Text style={styles.bookTitle}>{mergedBook.title}</Text>
-          <Text style={styles.bookAuthor}>{authorLabel}</Text>
+          <Text
+            style={[
+              typography.h1,
+              { fontSize: 24, textAlign: 'center', color: colors.heading },
+            ]}
+          >
+            {mergedBook.title}
+          </Text>
+          <Text
+            style={[
+              typography.body,
+              {
+                color: colors.secondaryText,
+                marginTop: spacing.xxs,
+                textAlign: 'center',
+              },
+            ]}
+          >
+            {authorLabel}
+          </Text>
 
           <View style={styles.metaPillsRow}>
             {Boolean(publishYearLabel) && (
-              <View style={styles.metaPill}>
+              <View
+                style={[
+                  styles.metaPill,
+                  {
+                    backgroundColor: colors.background,
+                    borderColor: colors.border,
+                    borderRadius: radius.pill,
+                  },
+                ]}
+              >
                 <Feather
                   name="calendar"
                   size={13}
-                  color={COLORS.forestGreen}
+                  color={colors.forestGreen}
                 />
-                <Text style={styles.metaPillText}>
+                <Text style={[styles.metaPillText, { color: colors.text }]}>
                   Published {publishYearLabel}
                 </Text>
               </View>
@@ -315,19 +510,27 @@ export default function BookDetailsScreen({ route, navigation }: Props) {
             <TouchableOpacity
               style={[
                 styles.favChip,
-                isFavourite && styles.favChipActive,
+                {
+                  backgroundColor: isFavourite
+                    ? colors.forestGreen
+                    : colors.surfaceElevated,
+                  borderColor: isFavourite ? colors.forestGreen : colors.border,
+                  borderRadius: radius.pill,
+                },
               ]}
-              onPress={() => dispatch(toggleFavourite(mergedBook))}
+              onPress={handleToggleFavourite}
             >
               <Feather
                 name="heart"
                 size={13}
-                color={isFavourite ? COLORS.white : COLORS.forestGreen}
+                color={isFavourite ? colors.onPrimary : colors.forestGreen}
               />
               <Text
                 style={[
                   styles.favChipText,
-                  isFavourite && styles.favChipTextActive,
+                  {
+                    color: isFavourite ? colors.onPrimary : colors.forestGreen,
+                  },
                 ]}
               >
                 {isFavourite ? 'Saved in Favourites' : 'Add to Favourites'}
@@ -336,228 +539,781 @@ export default function BookDetailsScreen({ route, navigation }: Props) {
           </View>
         </View>
 
-        {/* Online Reading Availability */}
-        <View style={styles.sectionCard}>
+        {/* Online Reading, Progress & Bookmark */}
+        <View
+          style={[
+            styles.sectionCard,
+            {
+              backgroundColor: colors.surface,
+              borderRadius: radius.xl,
+              padding: spacing.lg,
+              borderColor: colors.border,
+              ...shadows.sm,
+            },
+          ]}
+        >
           <View style={styles.sectionTitleRow}>
-            <Feather name="book-open" size={18} color={COLORS.forestGreen} />
-            <Text style={styles.sectionTitle}>Online Reading</Text>
+            <Feather name="book-open" size={18} color={colors.forestGreen} />
+            <Text
+              style={[
+                typography.h2,
+                { fontSize: 18, color: colors.heading },
+              ]}
+            >
+              Online Reading
+            </Text>
             {readingAvailability.mode === 'full' && (
-              <View style={styles.fullTag}>
-                <Text style={styles.fullTagText}>FULL TEXT</Text>
+              <View
+                style={[
+                  styles.fullTag,
+                  {
+                    backgroundColor: colors.surfaceElevated,
+                    borderRadius: radius.pill,
+                  },
+                ]}
+              >
+                <Text
+                  style={[styles.fullTagText, { color: colors.forestGreen }]}
+                >
+                  FULL TEXT
+                </Text>
               </View>
             )}
           </View>
 
           {isCheckingReader ? (
             <View style={styles.loadingRow}>
-              <ActivityIndicator color={COLORS.forestGreen} />
-              <Text style={styles.helperText}>
+              <ActivityIndicator color={colors.forestGreen} />
+              <Text
+                style={[typography.bodySmall, { color: colors.secondaryText }]}
+              >
                 Checking full-text reading availability...
               </Text>
             </View>
           ) : readingAvailability.mode !== 'full' ? (
             <View style={styles.unavailableWrap}>
-              <View style={styles.unavailableBox}>
-                <Feather name="lock" size={17} color={COLORS.secondaryText} />
+              <View
+                style={[
+                  styles.unavailableBox,
+                  {
+                    backgroundColor: colors.background,
+                    borderRadius: radius.md,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                <Feather name="lock" size={17} color={colors.secondaryText} />
                 <View style={styles.unavailableCopy}>
-                  <Text style={styles.unavailableTitle}>
+                  <Text
+                    style={[styles.unavailableTitle, { color: colors.heading }]}
+                  >
                     Full text is not available for this book
                   </Text>
-                  <Text style={styles.helperText}>
+                  <Text
+                    style={[
+                      typography.bodySmall,
+                      { color: colors.secondaryText },
+                    ]}
+                  >
                     {readingAvailability.helperText}
                   </Text>
                 </View>
               </View>
               <TouchableOpacity
-                style={styles.browseReadableBtn}
+                style={[
+                  styles.browseReadableBtn,
+                  {
+                    backgroundColor: colors.surfaceElevated,
+                    borderRadius: radius.md,
+                    borderColor: colors.border,
+                  },
+                ]}
                 activeOpacity={0.85}
                 onPress={handleBrowseReadableBooks}
               >
-                <Feather name="book-open" size={16} color={COLORS.forestGreen} />
-                <Text style={styles.browseReadableText}>
+                <Feather
+                  name="book-open"
+                  size={16}
+                  color={colors.forestGreen}
+                />
+                <Text
+                  style={[
+                    styles.browseReadableText,
+                    { color: colors.forestGreen },
+                  ]}
+                >
                   Browse Readable Books
                 </Text>
               </TouchableOpacity>
             </View>
           ) : (
             <>
-              <Text style={styles.helperText}>
+              <Text
+                style={[
+                  typography.bodySmall,
+                  { color: colors.secondaryText, lineHeight: 20 },
+                ]}
+              >
                 {readingAvailability.helperText}
               </Text>
+
+              {(hasSavedProgress || savedBookmark) && (
+                <View
+                  style={[
+                    styles.progressCard,
+                    {
+                      backgroundColor: colors.background,
+                      borderColor: colors.border,
+                      borderRadius: radius.md,
+                    },
+                  ]}
+                >
+                  {hasSavedProgress && readingProgress && (
+                    <View style={styles.progressInfoLine}>
+                      <Feather
+                        name="clock"
+                        size={14}
+                        color={colors.forestGreen}
+                      />
+                      <Text
+                        style={[
+                          styles.progressInfoText,
+                          { color: colors.text },
+                        ]}
+                      >
+                        Last read: {readingProgress.lastChapterLabel} ·{' '}
+                        {readingProgress.lastProgressPercent}% read
+                      </Text>
+                    </View>
+                  )}
+
+                  {savedBookmark && (
+                    <View style={styles.bookmarkSummaryRow}>
+                      <View style={styles.progressInfoLine}>
+                        <Feather
+                          name="bookmark"
+                          size={14}
+                          color={colors.accent}
+                        />
+                        <Text
+                          style={[
+                            styles.progressInfoText,
+                            { color: colors.heading, fontWeight: '700' },
+                          ]}
+                        >
+                          Bookmarked: {savedBookmark.chapterLabel} ·{' '}
+                          {savedBookmark.progressPercent}%
+                        </Text>
+                      </View>
+
+                      <View style={styles.bookmarkMiniActions}>
+                        <TouchableOpacity
+                          style={[
+                            styles.miniActionBtn,
+                            {
+                              backgroundColor: colors.surfaceElevated,
+                              borderRadius: radius.pill,
+                            },
+                          ]}
+                          onPress={() =>
+                            handleOpenReader(savedBookmark.charOffset)
+                          }
+                        >
+                          <Text
+                            style={[
+                              styles.miniActionText,
+                              { color: colors.forestGreen },
+                            ]}
+                          >
+                            Open Bookmark
+                          </Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={[
+                            styles.miniActionBtn,
+                            {
+                              backgroundColor: colors.dangerLight,
+                              borderRadius: radius.pill,
+                            },
+                          ]}
+                          onPress={() =>
+                            dispatch(removeReadingBookmark({ bookId: workKey }))
+                          }
+                        >
+                          <Text
+                            style={[
+                              styles.miniActionText,
+                              { color: colors.danger },
+                            ]}
+                          >
+                            Remove
+                          </Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  )}
+                </View>
+              )}
+
               <TouchableOpacity
-                style={styles.readButton}
+                style={[
+                  styles.readButton,
+                  {
+                    backgroundColor: colors.forestGreen,
+                    borderRadius: radius.md,
+                    ...shadows.sm,
+                  },
+                ]}
                 activeOpacity={0.85}
-                onPress={handleOpenReader}
+                onPress={() =>
+                  handleOpenReader(
+                    hasSavedProgress
+                      ? readingProgress?.lastCharOffset
+                      : savedBookmark?.charOffset
+                  )
+                }
               >
-                <Feather name="book-open" size={18} color={COLORS.white} />
-                <Text style={styles.readButtonText}>Read Book</Text>
+                <Feather
+                  name="book-open"
+                  size={18}
+                  color={colors.onPrimary}
+                />
+                <Text
+                  style={[typography.button, { color: colors.onPrimary }]}
+                >
+                  {hasSavedProgress || savedBookmark
+                    ? 'Continue Reading'
+                    : 'Read Book'}
+                </Text>
               </TouchableOpacity>
+
+              {(hasSavedProgress || savedBookmark) && (
+                <TouchableOpacity
+                  style={styles.restartLinkBtn}
+                  onPress={() => handleOpenReader(0)}
+                >
+                  <Text
+                    style={[
+                      styles.restartLinkText,
+                      { color: colors.forestGreen },
+                    ]}
+                  >
+                    Start from Beginning
+                  </Text>
+                </TouchableOpacity>
+              )}
             </>
           )}
         </View>
 
         {/* Description & Subjects */}
-        <View style={styles.sectionCard}>
-          <Text style={styles.sectionTitle}>About This Book</Text>
+        <View
+          style={[
+            styles.sectionCard,
+            {
+              backgroundColor: colors.surface,
+              borderRadius: radius.xl,
+              padding: spacing.lg,
+              borderColor: colors.border,
+              ...shadows.sm,
+            },
+          ]}
+        >
+          <Text
+            style={[typography.h2, { fontSize: 18, color: colors.heading }]}
+          >
+            About This Book
+          </Text>
           {detailsQuery.isLoading ? (
             <ActivityIndicator
-              color={COLORS.forestGreen}
-              style={{ marginTop: SPACING.sm }}
+              color={colors.forestGreen}
+              style={{ marginTop: spacing.sm }}
             />
           ) : detailsQuery.isError && !detailsQuery.data ? (
             <View style={styles.errorRow}>
-              <Text style={styles.helperText}>
+              <Text
+                style={[typography.bodySmall, { color: colors.secondaryText }]}
+              >
                 Could not load full description from Open Library.
               </Text>
               <TouchableOpacity
                 onPress={() => void detailsQuery.refetch()}
-                style={styles.inlineRetry}
+                style={[
+                  styles.inlineRetry,
+                  {
+                    backgroundColor: colors.surfaceElevated,
+                    borderRadius: radius.pill,
+                  },
+                ]}
               >
-                <Text style={styles.inlineRetryText}>Retry</Text>
+                <Text
+                  style={[
+                    styles.inlineRetryText,
+                    { color: colors.forestGreen },
+                  ]}
+                >
+                  Retry
+                </Text>
               </TouchableOpacity>
             </View>
           ) : (
-            <Text style={styles.descriptionText}>{descriptionText}</Text>
+            <Text
+              style={[
+                typography.body,
+                { color: colors.text, marginTop: spacing.xs, lineHeight: 22 },
+              ]}
+            >
+              {descriptionText}
+            </Text>
           )}
 
           {subjectsList.length > 0 && (
             <View style={styles.subjectsWrap}>
               {subjectsList.map((subject) => (
-                <View key={subject} style={styles.subjectChip}>
-                  <Text style={styles.subjectChipText}>{subject}</Text>
+                <View
+                  key={subject}
+                  style={[
+                    styles.subjectChip,
+                    {
+                      backgroundColor: colors.surfaceElevated,
+                      borderColor: colors.border,
+                      borderRadius: radius.pill,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.subjectChipText,
+                      { color: colors.forestGreen },
+                    ]}
+                  >
+                    {subject}
+                  </Text>
                 </View>
               ))}
             </View>
           )}
         </View>
 
-        {/* Personal Reading Notes */}
-        <View style={styles.sectionCard}>
-          <View style={styles.sectionTitleRow}>
-            <Feather name="edit-3" size={18} color={COLORS.forestGreen} />
-            <Text style={styles.sectionTitle}>Personal Reading Notes</Text>
-          </View>
-
-          <TextInput
-            style={styles.noteInput}
-            placeholder="Write a reflection, favourite quote, or page bookmark..."
-            placeholderTextColor={COLORS.secondaryText}
-            value={noteInput}
-            onChangeText={setNoteInput}
-            multiline
-            textAlignVertical="top"
-          />
-
-          <TouchableOpacity
+        {/* My Reading Journal — Gated strictly behind Favourites */}
+        {!isFavourite ? (
+          <View
             style={[
-              styles.saveNoteButton,
-              !noteInput.trim() && styles.buttonMuted,
+              styles.sectionCard,
+              {
+                backgroundColor: colors.surface,
+                borderRadius: radius.xl,
+                padding: spacing.lg,
+                borderColor: colors.border,
+                ...shadows.sm,
+              },
             ]}
-            disabled={!noteInput.trim()}
-            onPress={handleAddNote}
-            activeOpacity={0.85}
           >
-            <Feather name="plus" size={16} color={COLORS.white} />
-            <Text style={styles.saveNoteText}>Save Note</Text>
-          </TouchableOpacity>
-
-          {notes.length === 0 ? (
-            <Text style={styles.emptyJournalText}>
-              No notes saved for this book yet.
-            </Text>
-          ) : (
-            <View style={styles.notesList}>
-              {notes.map((note) => (
-                <View key={note.id} style={styles.noteItem}>
-                  <View style={styles.noteBody}>
-                    <Text style={styles.noteText}>{note.text}</Text>
-                    <Text style={styles.noteDate}>
-                      {new Date(note.createdAt).toLocaleDateString()}
-                    </Text>
-                  </View>
-                  <TouchableOpacity
-                    onPress={() =>
-                      dispatch(
-                        deleteBookNote({ bookId: workKey, noteId: note.id })
-                      )
-                    }
-                    hitSlop={8}
-                    accessibilityLabel="Delete note"
-                  >
-                    <Feather
-                      name="trash-2"
-                      size={16}
-                      color={COLORS.secondaryText}
-                    />
-                  </TouchableOpacity>
-                </View>
-              ))}
+            <View style={styles.sectionTitleRow}>
+              <Feather name="lock" size={18} color={colors.forestGreen} />
+              <Text
+                style={[
+                  typography.h2,
+                  { fontSize: 18, color: colors.heading },
+                ]}
+              >
+                My Reading Journal
+              </Text>
             </View>
-          )}
-        </View>
 
-        {/* Personal Photo Attachments */}
-        <View style={styles.sectionCard}>
-          <View style={styles.sectionTitleRow}>
-            <Feather name="camera" size={18} color={COLORS.forestGreen} />
-            <Text style={styles.sectionTitle}>Personal Photos</Text>
-          </View>
-          <Text style={styles.helperText}>
-            Attach snapshots of favourite pages, quotes, or reading spots.
-          </Text>
-
-          <View style={styles.photoActionsRow}>
-            <TouchableOpacity
-              style={styles.photoActionBtn}
-              onPress={() => void handlePickPhoto('library')}
-              disabled={isSavingPhoto}
+            <Text
+              style={[
+                typography.bodySmall,
+                { color: colors.secondaryText, lineHeight: 20 },
+              ]}
             >
-              <Feather name="image" size={16} color={COLORS.forestGreen} />
-              <Text style={styles.photoActionText}>Choose Photo</Text>
-            </TouchableOpacity>
+              {hasSavedJournal
+                ? `Your saved journal (${notes.length} note${
+                    notes.length === 1 ? '' : 's'
+                  }, ${photos.length} photo${
+                    photos.length === 1 ? '' : 's'
+                  }) is safely preserved. Re-add this book to Favourites to view or edit it.`
+                : 'Add this book to Favourites first to unlock personal notes and photo attachments.'}
+            </Text>
 
             <TouchableOpacity
-              style={styles.photoActionBtn}
-              onPress={() => void handlePickPhoto('camera')}
-              disabled={isSavingPhoto}
+              style={[
+                styles.unlockFavButton,
+                {
+                  backgroundColor: colors.forestGreen,
+                  borderRadius: radius.md,
+                  marginTop: spacing.md,
+                  ...shadows.sm,
+                },
+              ]}
+              onPress={handleToggleFavourite}
+              activeOpacity={0.85}
             >
-              <Feather name="camera" size={16} color={COLORS.forestGreen} />
-              <Text style={styles.photoActionText}>Take Photo</Text>
+              <Feather name="heart" size={16} color={colors.onPrimary} />
+              <Text style={[typography.button, { color: colors.onPrimary }]}>
+                Add to Favourites
+              </Text>
             </TouchableOpacity>
           </View>
+        ) : (
+          <View
+            style={[
+              styles.sectionCard,
+              {
+                backgroundColor: colors.surface,
+                borderRadius: radius.xl,
+                padding: spacing.lg,
+                borderColor: colors.border,
+                ...shadows.sm,
+              },
+            ]}
+          >
+            <View style={styles.sectionTitleRow}>
+              <Feather name="edit-3" size={18} color={colors.forestGreen} />
+              <Text
+                style={[
+                  typography.h2,
+                  { fontSize: 18, color: colors.heading },
+                ]}
+              >
+                My Reading Journal
+              </Text>
+            </View>
 
-          {isSavingPhoto && (
-            <ActivityIndicator
-              color={COLORS.forestGreen}
-              style={{ marginTop: SPACING.sm }}
+            {/* Personal Notes */}
+            <TextInput
+              style={[
+                styles.noteInput,
+                {
+                  backgroundColor: colors.inputBg,
+                  borderColor: colors.border,
+                  borderRadius: radius.md,
+                  color: colors.text,
+                },
+              ]}
+              placeholder="Write a personal note, reflection, or favourite quote..."
+              placeholderTextColor={colors.secondaryText}
+              value={noteInput}
+              onChangeText={setNoteInput}
+              multiline
+              textAlignVertical="top"
             />
-          )}
 
-          {photos.length === 0 ? (
-            <Text style={styles.emptyJournalText}>
-              No photos attached to this book yet.
-            </Text>
-          ) : (
-            <View style={styles.photosGrid}>
-              {photos.map((photo) => (
-                <View key={photo.id} style={styles.photoThumbWrap}>
-                  <Image
-                    source={{ uri: photo.uri }}
-                    style={styles.photoThumb}
-                    resizeMode="cover"
-                  />
-                  <TouchableOpacity
-                    style={styles.removePhotoBtn}
-                    onPress={() => handleDeletePhoto(photo.id, photo.uri)}
-                    accessibilityLabel="Remove photo"
-                  >
-                    <Feather name="x" size={13} color={COLORS.white} />
-                  </TouchableOpacity>
-                </View>
-              ))}
+            <TouchableOpacity
+              style={[
+                styles.saveNoteButton,
+                {
+                  backgroundColor: colors.forestGreen,
+                  borderRadius: radius.md,
+                },
+                !noteInput.trim() && styles.buttonMuted,
+              ]}
+              disabled={!noteInput.trim()}
+              onPress={handleAddNote}
+              activeOpacity={0.85}
+            >
+              <Feather name="plus" size={16} color={colors.onPrimary} />
+              <Text style={[styles.saveNoteText, { color: colors.onPrimary }]}>
+                Save Note
+              </Text>
+            </TouchableOpacity>
+
+            {notes.length === 0 ? (
+              <Text
+                style={[styles.emptyJournalText, { color: colors.secondaryText }]}
+              >
+                No notes saved for this book yet.
+              </Text>
+            ) : (
+              <View style={styles.notesList}>
+                {notes.map((note) => {
+                  const isEditing = editingNoteId === note.id;
+                  return (
+                    <View
+                      key={note.id}
+                      style={[
+                        styles.noteItem,
+                        {
+                          backgroundColor: colors.background,
+                          borderColor: colors.border,
+                          borderRadius: radius.md,
+                        },
+                      ]}
+                    >
+                      {isEditing ? (
+                        <View style={styles.editNoteWrap}>
+                          <TextInput
+                            style={[
+                              styles.editNoteInput,
+                              {
+                                backgroundColor: colors.surface,
+                                borderColor: colors.forestGreen,
+                                borderRadius: radius.sm,
+                                color: colors.text,
+                              },
+                            ]}
+                            value={editingNoteText}
+                            onChangeText={setEditingNoteText}
+                            multiline
+                            autoFocus
+                          />
+                          <View style={styles.editActionsRow}>
+                            <TouchableOpacity
+                              style={[
+                                styles.editSaveBtn,
+                                {
+                                  backgroundColor: colors.forestGreen,
+                                  borderRadius: radius.pill,
+                                },
+                              ]}
+                              onPress={handleSaveEditedNote}
+                            >
+                              <Text
+                                style={[
+                                  styles.editBtnText,
+                                  { color: colors.onPrimary },
+                                ]}
+                              >
+                                Save
+                              </Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              style={[
+                                styles.editCancelBtn,
+                                {
+                                  backgroundColor: colors.surfaceElevated,
+                                  borderRadius: radius.pill,
+                                },
+                              ]}
+                              onPress={() => {
+                                setEditingNoteId(null);
+                                setEditingNoteText('');
+                              }}
+                            >
+                              <Text
+                                style={[
+                                  styles.editBtnText,
+                                  { color: colors.text },
+                                ]}
+                              >
+                                Cancel
+                              </Text>
+                            </TouchableOpacity>
+                          </View>
+                        </View>
+                      ) : (
+                        <>
+                          <View style={styles.noteBody}>
+                            <Text style={[styles.noteText, { color: colors.text }]}>
+                              {note.text}
+                            </Text>
+                            <Text
+                              style={[
+                                styles.noteDate,
+                                { color: colors.secondaryText },
+                              ]}
+                            >
+                              {new Date(
+                                note.updatedAt ?? note.createdAt
+                              ).toLocaleDateString()}
+                              {note.updatedAt ? ' · Edited' : ''}
+                            </Text>
+                          </View>
+
+                          <View style={styles.noteIconActions}>
+                            <TouchableOpacity
+                              onPress={() =>
+                                handleStartEditNote(note.id, note.text)
+                              }
+                              hitSlop={8}
+                              accessibilityLabel="Edit note"
+                            >
+                              <Feather
+                                name="edit-2"
+                                size={15}
+                                color={colors.forestGreen}
+                              />
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              onPress={() =>
+                                dispatch(
+                                  deleteBookNote({
+                                    bookId: workKey,
+                                    noteId: note.id,
+                                  })
+                                )
+                              }
+                              hitSlop={8}
+                              accessibilityLabel="Delete note"
+                            >
+                              <Feather
+                                name="trash-2"
+                                size={15}
+                                color={colors.danger}
+                              />
+                            </TouchableOpacity>
+                          </View>
+                        </>
+                      )}
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+
+            {/* Personal Photo Attachments */}
+            <View
+              style={[
+                styles.journalDivider,
+                { backgroundColor: colors.border },
+              ]}
+            />
+
+            <View style={styles.sectionTitleRow}>
+              <Feather name="camera" size={17} color={colors.forestGreen} />
+              <Text
+                style={[
+                  typography.h3,
+                  { color: colors.heading },
+                ]}
+              >
+                Reading Photos
+              </Text>
             </View>
-          )}
-        </View>
+            <Text
+              style={[typography.bodySmall, { color: colors.secondaryText }]}
+            >
+              Attach snapshots from your gallery or camera—saved locally on
+              your device.
+            </Text>
+
+            <View style={styles.photoActionsRow}>
+              <TouchableOpacity
+                style={[
+                  styles.photoActionBtn,
+                  {
+                    backgroundColor: colors.surfaceElevated,
+                    borderColor: colors.border,
+                    borderRadius: radius.md,
+                  },
+                ]}
+                onPress={() => void handleAddPhoto('library')}
+                disabled={isSavingPhoto}
+              >
+                <Feather name="image" size={16} color={colors.forestGreen} />
+                <Text
+                  style={[
+                    styles.photoActionText,
+                    { color: colors.forestGreen },
+                  ]}
+                >
+                  Choose Photo
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.photoActionBtn,
+                  {
+                    backgroundColor: colors.surfaceElevated,
+                    borderColor: colors.border,
+                    borderRadius: radius.md,
+                  },
+                ]}
+                onPress={() => void handleAddPhoto('camera')}
+                disabled={isSavingPhoto}
+              >
+                <Feather name="camera" size={16} color={colors.forestGreen} />
+                <Text
+                  style={[
+                    styles.photoActionText,
+                    { color: colors.forestGreen },
+                  ]}
+                >
+                  Take Photo
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {isSavingPhoto && (
+              <ActivityIndicator
+                color={colors.forestGreen}
+                style={{ marginTop: spacing.sm }}
+              />
+            )}
+
+            {photos.length === 0 ? (
+              <Text
+                style={[styles.emptyJournalText, { color: colors.secondaryText }]}
+              >
+                No photos attached to this book yet.
+              </Text>
+            ) : (
+              <View style={styles.photosGrid}>
+                {photos.map((photo) => (
+                  <View
+                    key={photo.id}
+                    style={[
+                      styles.photoCardItem,
+                      {
+                        backgroundColor: colors.background,
+                        borderColor: colors.border,
+                        borderRadius: radius.md,
+                      },
+                    ]}
+                  >
+                    <Image
+                      source={{ uri: photo.uri }}
+                      style={styles.photoThumb}
+                      resizeMode="cover"
+                    />
+                    <View style={styles.photoFooterActions}>
+                      <TouchableOpacity
+                        style={[
+                          styles.photoChipBtn,
+                          {
+                            backgroundColor: colors.surfaceElevated,
+                            borderRadius: radius.sm,
+                          },
+                        ]}
+                        onPress={() => handleReplacePhoto(photo.id, photo.uri)}
+                      >
+                        <Text
+                          style={[
+                            styles.photoChipText,
+                            { color: colors.forestGreen },
+                          ]}
+                        >
+                          Replace
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[
+                          styles.photoChipBtn,
+                          {
+                            backgroundColor: colors.dangerLight,
+                            borderRadius: radius.sm,
+                          },
+                        ]}
+                        onPress={() => handleDeletePhoto(photo.id, photo.uri)}
+                        accessibilityLabel="Remove photo"
+                      >
+                        <Text
+                          style={[
+                            styles.photoChipText,
+                            { color: colors.danger },
+                          ]}
+                        >
+                          Remove
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                ))}
+              </View>
+            )}
+          </View>
+        )}
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -566,62 +1322,36 @@ export default function BookDetailsScreen({ route, navigation }: Props) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: COLORS.creamBackground,
     paddingTop: 50,
   },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: SPACING.lg,
-    paddingBottom: SPACING.sm,
+    paddingBottom: 12,
   },
   circleBtn: {
     width: 40,
     height: 40,
-    borderRadius: RADIUS.pill,
-    backgroundColor: COLORS.white,
     borderWidth: 1,
-    borderColor: COLORS.border,
     alignItems: 'center',
     justifyContent: 'center',
-    ...SHADOWS.sm,
-  },
-  circleBtnActive: {
-    backgroundColor: COLORS.forestGreen,
-    borderColor: COLORS.forestGreen,
   },
   topBarTitle: {
-    ...TYPOGRAPHY.h3,
-    color: COLORS.deepGreen,
     flex: 1,
     textAlign: 'center',
-    marginHorizontal: SPACING.sm,
-  },
-  scrollContent: {
-    paddingHorizontal: SPACING.lg,
-    paddingBottom: SPACING.xxl,
-    gap: SPACING.md,
+    marginHorizontal: 12,
   },
   heroCard: {
-    backgroundColor: COLORS.white,
-    borderRadius: RADIUS.xl,
-    padding: SPACING.lg,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: COLORS.border,
-    ...SHADOWS.md,
   },
   coverFrame: {
     width: 170,
     height: 248,
-    borderRadius: RADIUS.lg,
     overflow: 'hidden',
-    backgroundColor: COLORS.lightSage,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    marginBottom: SPACING.md,
-    ...SHADOWS.md,
+    marginBottom: 16,
   },
   coverImage: {
     width: '100%',
@@ -631,155 +1361,75 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    padding: SPACING.md,
-    gap: SPACING.sm,
-  },
-  coverFallbackText: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: '700',
-    color: COLORS.deepGreen,
-    textAlign: 'center',
-  },
-  bookTitle: {
-    ...TYPOGRAPHY.h1,
-    fontSize: 24,
-    textAlign: 'center',
-  },
-  bookAuthor: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.secondaryText,
-    marginTop: SPACING.xxs,
-    textAlign: 'center',
+    padding: 16,
+    gap: 12,
   },
   metaPillsRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'center',
-    gap: SPACING.xs,
-    marginTop: SPACING.md,
+    gap: 8,
+    marginTop: 16,
   },
   metaPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: COLORS.creamBackground,
-    paddingHorizontal: SPACING.sm,
+    paddingHorizontal: 12,
     paddingVertical: 6,
-    borderRadius: RADIUS.pill,
     borderWidth: 1,
-    borderColor: COLORS.border,
   },
   metaPillText: {
     fontSize: 12.5,
     fontWeight: '600',
-    color: COLORS.mainText,
   },
   favChip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: COLORS.lightSage,
-    paddingHorizontal: SPACING.sm + 2,
+    paddingHorizontal: 14,
     paddingVertical: 6,
-    borderRadius: RADIUS.pill,
     borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  favChipActive: {
-    backgroundColor: COLORS.forestGreen,
-    borderColor: COLORS.forestGreen,
   },
   favChipText: {
     fontSize: 12.5,
     fontWeight: '700',
-    color: COLORS.forestGreen,
-  },
-  favChipTextActive: {
-    color: COLORS.white,
   },
   sectionCard: {
-    backgroundColor: COLORS.white,
-    borderRadius: RADIUS.xl,
-    padding: SPACING.lg,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    ...SHADOWS.sm,
   },
   sectionTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: SPACING.xs,
-    marginBottom: SPACING.xs,
-  },
-  sectionTitle: {
-    ...TYPOGRAPHY.h2,
-    fontSize: 18,
+    gap: 8,
+    marginBottom: 8,
   },
   fullTag: {
     marginLeft: 'auto',
-    backgroundColor: COLORS.lightSage,
-    paddingHorizontal: SPACING.xs + 2,
+    paddingHorizontal: 10,
     paddingVertical: 3,
-    borderRadius: RADIUS.pill,
   },
   fullTagText: {
     fontSize: 10,
     fontWeight: '700',
-    color: COLORS.forestGreen,
-    letterSpacing: 0.6,
-  },
-  previewTag: {
-    marginLeft: 'auto',
-    backgroundColor: COLORS.accentSoft,
-    paddingHorizontal: SPACING.xs + 2,
-    paddingVertical: 3,
-    borderRadius: RADIUS.pill,
-  },
-  previewTagText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: COLORS.deepGreen,
     letterSpacing: 0.6,
   },
   loadingRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: SPACING.sm,
-    marginTop: SPACING.xs,
-  },
-  helperText: {
-    ...TYPOGRAPHY.bodySmall,
-    lineHeight: 20,
+    gap: 12,
+    marginTop: 8,
   },
   unavailableWrap: {
-    marginTop: SPACING.xs,
-    gap: SPACING.sm,
+    marginTop: 6,
+    gap: 12,
   },
   unavailableBox: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    gap: SPACING.sm,
-    backgroundColor: COLORS.creamBackground,
-    padding: SPACING.md,
-    borderRadius: RADIUS.md,
+    gap: 12,
+    padding: 14,
     borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  browseReadableBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: SPACING.xs,
-    backgroundColor: COLORS.lightSage,
-    borderRadius: RADIUS.md,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    minHeight: 44,
-  },
-  browseReadableText: {
-    fontSize: 13.5,
-    fontWeight: '700',
-    color: COLORS.forestGreen,
   },
   unavailableCopy: {
     flex: 1,
@@ -788,132 +1438,190 @@ const styles = StyleSheet.create({
   unavailableTitle: {
     fontSize: 14,
     fontWeight: '700',
-    color: COLORS.mainText,
+  },
+  browseReadableBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    borderWidth: 1,
+    minHeight: 44,
+  },
+  browseReadableText: {
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  progressCard: {
+    padding: 12,
+    borderWidth: 1,
+    marginTop: 12,
+    gap: 8,
+  },
+  progressInfoLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  progressInfoText: {
+    fontSize: 13,
+    fontWeight: '600',
+    flex: 1,
+  },
+  bookmarkSummaryRow: {
+    gap: 8,
+  },
+  bookmarkMiniActions: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  miniActionBtn: {
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+  },
+  miniActionText: {
+    fontSize: 12,
+    fontWeight: '700',
   },
   readButton: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: SPACING.xs,
-    backgroundColor: COLORS.forestGreen,
-    borderRadius: RADIUS.md,
+    gap: 8,
     minHeight: 50,
-    marginTop: SPACING.md,
-    ...SHADOWS.sm,
+    marginTop: 14,
   },
-  previewButton: {
-    backgroundColor: COLORS.softGold,
+  restartLinkBtn: {
+    alignSelf: 'center',
+    marginTop: 10,
+    paddingVertical: 4,
   },
-  readButtonText: {
-    ...TYPOGRAPHY.button,
-  },
-  previewButtonText: {
-    color: COLORS.deepGreen,
-  },
-  descriptionText: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.mainText,
-    marginTop: SPACING.xs,
-    lineHeight: 22,
+  restartLinkText: {
+    fontSize: 13,
+    fontWeight: '700',
   },
   errorRow: {
-    marginTop: SPACING.xs,
-    gap: SPACING.xs,
+    marginTop: 8,
+    gap: 8,
   },
   inlineRetry: {
     alignSelf: 'flex-start',
-    backgroundColor: COLORS.lightSage,
-    paddingHorizontal: SPACING.md,
+    paddingHorizontal: 16,
     paddingVertical: 6,
-    borderRadius: RADIUS.pill,
   },
   inlineRetryText: {
-    color: COLORS.forestGreen,
     fontWeight: '700',
     fontSize: 13,
   },
   subjectsWrap: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: SPACING.xs,
-    marginTop: SPACING.md,
+    gap: 8,
+    marginTop: 14,
   },
   subjectChip: {
-    backgroundColor: COLORS.lightSage,
-    paddingHorizontal: SPACING.sm,
+    paddingHorizontal: 12,
     paddingVertical: 4,
-    borderRadius: RADIUS.pill,
     borderWidth: 1,
-    borderColor: COLORS.border,
   },
   subjectChipText: {
     fontSize: 12,
     fontWeight: '600',
-    color: COLORS.forestGreen,
+  },
+  unlockFavButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    minHeight: 46,
   },
   noteInput: {
-    backgroundColor: COLORS.creamBackground,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: RADIUS.md,
-    padding: SPACING.sm + 2,
+    padding: 14,
     minHeight: 88,
-    color: COLORS.mainText,
     fontSize: 14.5,
-    marginTop: SPACING.xs,
+    marginTop: 8,
   },
   saveNoteButton: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    backgroundColor: COLORS.forestGreen,
-    borderRadius: RADIUS.md,
     minHeight: 44,
-    marginTop: SPACING.sm,
+    marginTop: 12,
   },
   buttonMuted: {
     opacity: 0.55,
   },
   saveNoteText: {
-    ...TYPOGRAPHY.button,
+    fontWeight: '700',
     fontSize: 14,
   },
   emptyJournalText: {
-    ...TYPOGRAPHY.caption,
-    marginTop: SPACING.md,
+    fontSize: 12.5,
+    marginTop: 14,
     textAlign: 'center',
   },
   notesList: {
-    marginTop: SPACING.md,
-    gap: SPACING.xs + 2,
+    marginTop: 14,
+    gap: 10,
   },
   noteItem: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    gap: SPACING.sm,
-    backgroundColor: COLORS.creamBackground,
-    padding: SPACING.sm + 2,
-    borderRadius: RADIUS.md,
+    gap: 12,
+    padding: 14,
     borderWidth: 1,
-    borderColor: COLORS.border,
   },
   noteBody: {
     flex: 1,
   },
   noteText: {
-    ...TYPOGRAPHY.body,
     fontSize: 14,
+    lineHeight: 20,
   },
   noteDate: {
-    ...TYPOGRAPHY.caption,
     fontSize: 11,
     marginTop: 4,
   },
+  noteIconActions: {
+    flexDirection: 'row',
+    gap: 12,
+    paddingTop: 2,
+  },
+  editNoteWrap: {
+    flex: 1,
+    gap: 10,
+  },
+  editNoteInput: {
+    borderWidth: 1.5,
+    padding: 10,
+    fontSize: 14,
+    minHeight: 64,
+  },
+  editActionsRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  editSaveBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+  },
+  editCancelBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+  },
+  editBtnText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  journalDivider: {
+    height: 1,
+    marginVertical: 18,
+  },
   photoActionsRow: {
     flexDirection: 'row',
-    gap: SPACING.sm,
-    marginTop: SPACING.sm,
+    gap: 12,
+    marginTop: 12,
   },
   photoActionBtn: {
     flex: 1,
@@ -921,44 +1629,41 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    backgroundColor: COLORS.lightSage,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: RADIUS.md,
     minHeight: 44,
   },
   photoActionText: {
     fontSize: 13.5,
     fontWeight: '700',
-    color: COLORS.forestGreen,
   },
   photosGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: SPACING.sm,
-    marginTop: SPACING.md,
+    gap: 12,
+    marginTop: 14,
   },
-  photoThumbWrap: {
-    width: 94,
-    height: 94,
-    borderRadius: RADIUS.md,
-    overflow: 'hidden',
+  photoCardItem: {
+    width: '47%',
     borderWidth: 1,
-    borderColor: COLORS.border,
+    padding: 6,
+    gap: 6,
   },
   photoThumb: {
     width: '100%',
-    height: '100%',
+    height: 116,
+    borderRadius: 10,
   },
-  removePhotoBtn: {
-    position: 'absolute',
-    top: 4,
-    right: 4,
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: 'rgba(24, 63, 50, 0.85)',
+  photoFooterActions: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  photoChipBtn: {
+    flex: 1,
+    paddingVertical: 5,
     alignItems: 'center',
-    justifyContent: 'center',
+  },
+  photoChipText: {
+    fontSize: 11.5,
+    fontWeight: '700',
   },
 });
